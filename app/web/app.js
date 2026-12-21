@@ -282,10 +282,11 @@ function view(){
         <div class="tools">${data.project?b('add','添加联系人','plus','main')+b('assist','请 Codex 找人','spark','lite'):b('new','新选题','plus','main')}</div></div>`;
     return;
   }
+  const activeTab=tab==='private'?'research':tab;
   $('#work').innerHTML=`<div class="hero"><div><h1>${esc(p.name)}</h1>
     <p class="role">${esc([p.role,p.via&&p.via.length<30?p.via:'',p.drafts.cat].filter(Boolean).join('　·　')||'身份待核实')}</p></div>
     ${b('record',p.stop?'补充记录':'记进展','plus','lite')}</div>
-    <div class="tabs">${Object.entries(tabs).map(([k,label])=>`<button type="button" data-tab="${k}" class="${k===tab?'active':''}" aria-pressed="${k===tab}">${k==='private'?ic('lock',14):''}${label}</button>`).join('')}</div>
+    <div class="tabs">${['invite','outline','research'].map(k=>`<button type="button" data-tab="${k}" class="${k===activeTab?'active':''}" aria-pressed="${k===activeTab}">${tabs[k]}</button>`).join('')}</div>
     <div id="draft"></div><div id="bar"></div>`;
   rosterIndicator();
   if(tab==='chat'&&window.mountConversation){context();$('#work').scrollTop=0;return}
@@ -295,7 +296,7 @@ function draft(){
   const p=person(), priv=tab==='private'||tab==='research', locked=!priv&&p.stop;
   const val=p.drafts[tab]||'';
   const hints={invite:'在这里写给这位受访者的邀约，或交给 Codex 先写一版。',outline:'在这里写对方可以看到的问题。个人追问放到私人笔记。',research:'用空行分隔不同的采访与资料。网址单独占一行，即可点击查看。',private:'记录上次沟通、采访依据和只供你看的追问…'};
-  $('#draft').innerHTML=`<div class="draftinfo"><span class="dot"></span><b>${tab==='research'?'编辑公开资料':priv?'仅自己可见':locked?'已归档':(tab==='invite'&&p.invite==='已发'||tab==='outline'&&p.outline==='已发')?'本地工作稿':'草稿'}</b>
+  $('#draft').innerHTML=`${priv?profileSwitcher(tab):''}<div class="draftinfo"><span class="dot"></span><b>${tab==='research'?'编辑公开资料':priv?'仅自己可见':locked?'已归档':(tab==='invite'&&p.invite==='已发'||tab==='outline'&&p.outline==='已发')?'本地工作稿':'草稿'}</b>
       <span>·</span><span id="length"></span><div class="fill"></div><button type="button" class="saved" data-do="save" title="保存本地编辑 ⌘S">${ic('check',14)}${val?'已存到本机':'本地编辑'}</button></div>
       <textarea id="editor" autocomplete="off" autocorrect="off" spellcheck="false" class="${priv?'notes':''}" aria-label="${tabs[tab]}" placeholder="${locked?'本轮已结束':hints[tab]}" ${locked?'readonly':''}>${esc(val)}</textarea>
       <div class="under" id="under"></div>`;
@@ -584,7 +585,7 @@ const library=(()=>{
     collapsed.delete(rosterGroup(p));
     list();view();
     $('#groups .person.active')?.scrollIntoView({block:'nearest'});
-    $('#work .tabs .active')?.focus({preventScroll:true});
+    ($('#work .switcher .on')||$('#work .tabs .active'))?.focus({preventScroll:true});
   }
   function show(){
     if(typeof window.deskLibraryEntries!=='function')throw Error('资料库加载失败，请重新打开采访台。');

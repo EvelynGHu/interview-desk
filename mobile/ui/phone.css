@@ -150,7 +150,9 @@ main{padding:0 var(--edge)}
 .tabs{margin:15px 0 0;display:flex;justify-content:space-between;border-bottom:1px solid var(--line);gap:5px}
 .tabs button{font-size:clamp(13px,3.7vw,15px);font-weight:500;color:var(--muted);min-height:48px;border-bottom:2px solid transparent;gap:4px;white-space:nowrap}
 .subtabs{display:flex;gap:3px;border-radius:11px;background:var(--side);padding:3px;margin:15px 0 2px}
-.subtabs button{flex:1;font-size:14px;min-height:40px;color:var(--muted)}
+.subtabs button{flex:1;gap:3px;font-size:clamp(13px,4vw,14px);min-height:44px;color:var(--muted);white-space:nowrap}
+.subtabs [data-tab=private]{flex-basis:16px}
+@media(max-width:299px){.subtabs{display:grid;grid-template-columns:1fr 1fr}}
 .subtabs button[aria-pressed=true]{background:var(--paper);border-radius:8px;color:var(--pine);box-shadow:0 1px 4px #142f2f12}
 .doc-tools{min-height:59px;gap:15px;display:flex;align-items:center}
 .doc-tools button{font-size:14px;gap:5px}

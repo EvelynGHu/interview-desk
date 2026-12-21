@@ -142,8 +142,9 @@ dialog .doc{width:100%;justify-content:flex-start;margin:5px 0;padding:4px}
 #groups .person[data-group=pool] .letter{font:600 15px/1.1 -apple-system,'PingFang SC',sans-serif;width:31px;height:31px}
 #work{position:relative}
 .tabs{gap:clamp(14px,2vw,34px)}
-.switcher{margin:18px 0 4px;display:flex;align-self:flex-start;gap:4px;border-radius:9px;background:#eff2ed;padding:4px}
-.switcher button{color:var(--muted);font-size:13px;font-weight:500;border-radius:7px;padding:5px clamp(12px,1.2vw,19px)}
+.switcher{margin:18px 0 4px;display:flex;align-self:flex-start;max-width:100%;flex-wrap:wrap;gap:4px;border-radius:9px;background:#eff2ed;padding:4px}
+.switcher button{gap:5px;color:var(--muted);font-size:13px;font-weight:500;border-radius:7px;padding:5px clamp(12px,1.2vw,19px)}
+.switcher+.draftinfo{margin-top:12px}
 .switcher .on{background:white;color:#145344;box-shadow:0 1px 4px #20363214}
 #bio{overflow:auto;flex:1;min-height:158px;padding:0 12px 0 0;margin:4px -12px 12px 0;overflow-wrap:anywhere}
 #bio article{padding:16px 0 17px;border-bottom:1px solid var(--line)}

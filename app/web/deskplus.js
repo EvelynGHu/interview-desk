@@ -208,11 +208,18 @@ function paragraphs(raw){
     return `<article>${html}</article>`;
   }).join('');
 }
+// Notes share the profile navigation, but retain their own editor and storage key.
+function profileSwitcher(mode){
+  const sections={...sectionNames,private:tabs.private};
+  return `<div class="switcher" role="group" aria-label="资料与采访">${Object.entries(sections).map(([key,label])=>
+    `<button type="button" data-do="bio-${key}" class="${mode===key?'on':''}" aria-pressed="${mode===key}">${key==='private'?ic('lock',13):''}${label}</button>`
+  ).join('')}</div>`;
+}
 function profile(){
   const p=person(),mode=bioMode,value=p.drafts[mode]||'';
   const empty={research:'还没有公开资料。可以直接写入过往采访，也可以请 Codex 按姓名和产品名查找原文。',channel:p.stop?'本轮已停止联系。':'可补充公开主页、工作邮箱和转介人。',interview:'可以记下访谈日期、方式、对方的表述和需要回访的问题。记录不会随对外稿复制。启用手机同步后配对设备也可以查看。'};
   const label={research:'编辑资料',channel:'编辑渠道',interview:value?'编辑记录':'记一次采访'};
-  $('#draft').innerHTML=`<div class="switcher">${Object.entries(sectionNames).map(([k,v])=>b('bio-'+k,v,'',mode===k?'on':'')).join('')}</div>
+  $('#draft').innerHTML=`${profileSwitcher(mode)}
      <div id="bio" class="bio-${mode}">${value?(mode==='interview'?`<div class="interviewnote">${esc(value)}</div>`:paragraphs(value)):
      `<div class="empty"><p>${esc(empty[mode])}</p></div>`}</div>`;
   $('#bar').innerHTML=`<div class="bar">${mode==='interview'?'<small>内部记录 · 不交给助手</small>':mode==='channel'&&p.stop?'':b('assist','交给 Codex','spark','btn')}<div class="fill"></div>
@@ -231,7 +238,15 @@ function editRecord(){
   modal.querySelector('textarea').maxLength=mode==='interview'?300000:70000;
 }
 function plusAction(a){
-  if(a.startsWith('bio-')){bioMode=a.slice(4);profile();return true}
+  if(a.startsWith('bio-')){
+    const mode=a.slice(4);
+    tab=mode==='private'?'private':'research';
+    bioMode=mode==='private'?'research':mode;
+    editingBio=false;
+    if(tab==='private')draft();else profile();
+    $('.switcher .on')?.focus({preventScroll:true});
+    return true;
+  }
   if(a.startsWith('review-')){review(data.suggestions.find(x=>x.token===a.slice(7)));return true}
   if(a==='inbox'){openInbox();return true}
   if(a==='editBio'){editRecord();return true}
