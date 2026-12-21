@@ -49,5 +49,4 @@ location.json
 *.jpeg
 *.webp
 !docs/images/overview.png
-!docs/images/research.png
-!docs/images/invitation.png
+!docs/example.pdf

@@ -1,0 +1,171 @@
+"""Synthetic CLI processes only. No user data or network needed."""
+import json
+from pathlib import Path
+import shlex
+import sys
+import subprocess
+from tempfile import TemporaryDirectory
+import time
+import unittest
+
+HERE = Path(__file__).resolve().parents[1] / "skills/interview-desk/scripts"
+FAKE = r"""
+import json, os, sys, pathlib, time, subprocess
+prompt = sys.stdin.read()
+args = sys.argv[1:]
+assert prompt not in args
+assert os.listdir('.') == []
+assert 'HOME' in os.environ
+assert 'OPENAI_API_KEY' not in os.environ and 'ANTHROPIC_API_KEY' not in os.environ
+assert 'INTERVIEW_DESK_CODEX' not in os.environ and 'INTERVIEW_DESK_CLAUDE' not in os.environ
+legacy = (pathlib.Path(__file__).parent / "older").exists()
+if args == ['exec','--help']:
+    assert not prompt
+    print('--ephemeral --sandbox --skip-git-repo-check --ignore-user-config --json --enable --disable')
+    if not legacy:
+        print('--no-subagents')
+    sys.exit(0)
+if args == ['features','list']:
+    assert not prompt
+    print('shell_tool stable true')
+    if not (pathlib.Path(__file__).parent / "incompatible").exists():
+        print('unified_exec stable true')
+    if legacy:
+        print('multi_agent stable true')
+    else:
+        print('skip_host_skill_discovery under development false')
+    print('plugins removed false')
+    sys.exit(0)
+if prompt == 'authentication':
+    print('Not logged in. DO_NOT_ECHO',file=sys.stderr)
+    sys.exit(1)
+if prompt == 'timeout':
+    marker = pathlib.Path(__file__).parent/'ready'
+    sub = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(25)'])
+    marker.write_text(str(sub.pid))
+    time.sleep(25)
+if args[0]=='exec':
+    assert '--ephemeral' in args and 'read-only' in args and '--ignore-user-config' in args
+    assert 'plugins' not in args and 'shell_tool' in args and 'unified_exec' in args
+    if legacy:
+        assert '--no-subagents' not in args and 'multi_agent' in args
+        assert 'skip_host_skill_discovery' not in args
+    else:
+        assert '--no-subagents' in args and 'skip_host_skill_discovery' in args
+    assert 'mcp_servers={}' in args
+    assert ('web_search="live"' if prompt=='search' else 'web_search="disabled"') in args
+    assert args[-1]=='-'
+    print(json.dumps({'type':'error','severity':'warning'}))
+    print(json.dumps({'type':'item.completed','item':{'type':'error','severity':'warning'}}))
+    print(json.dumps({'type':'item.completed','item':{'type':'agent_message','phase':'commentary','text':'NOT THE FINAL'}}))
+    if prompt=='failed':
+        print(json.dumps({'type':'turn.failed','error':{'message':'rate limit reached'}}))
+    elif prompt=='empty':
+        print(json.dumps({'type':'turn.completed'}))
+    else:
+        print(json.dumps({'type':'item.completed','item':{'type':'agent_message','phase':'final_answer','text':prompt+' 已处理'}}))
+        if prompt!='partial':
+            print(json.dumps({'type':'turn.completed'}))
+else:
+    assert args[0]=='-p' and args[args.index('--tools')+1]==''
+    assert '--no-session-persistence' in args and '--restricted' in args
+    if prompt=='failed':
+        print(json.dumps({'type':'result','subtype':'error','is_error':True,'result':'DO_NOT_ECHO'}))
+    else:
+        print(json.dumps({'type':'result','subtype':'success','is_error':False,'result':prompt+' 已处理'}))
+"""
+
+
+class Smoke(unittest.TestCase):
+    def setUp(self):
+        sandbox = TemporaryDirectory()
+        self.addCleanup(sandbox.cleanup)
+        self.root = Path(sandbox.name)
+        self.fake = self.root / "test assistant"
+        script = self.root / "simulator.py"
+        script.write_text(FAKE, encoding="utf-8")
+        self.fake.write_text(
+            f'#!/bin/sh\nexec {shlex.quote(sys.executable)} -B {shlex.quote(str(script))} "$@"\n',
+            encoding="utf-8",
+        )
+        self.fake.chmod(0o700)
+
+    def cmd(self, timeout=4):
+        code=("import assistant as a,sys,os; "
+              "os.environ['INTERVIEW_DESK_CODEX']=os.environ['INTERVIEW_DESK_CLAUDE']=sys.argv[1];"
+              "a.TIMEOUT=float(sys.argv[2]);a.main()")
+        return [sys.executable, "-B", "-c", code, str(self.fake), str(timeout)]
+
+    def call(self, prompt, provider='codex', search=False, timeout=4, **extra):
+        args = dict(op="ask", provider=provider, prompt=prompt, search=search, **extra)
+        r = subprocess.run(self.cmd(timeout),input=json.dumps(args),cwd=HERE,
+                           capture_output=True, text=True, timeout=8, check=True)
+        self.assertNotIn("DO_NOT_ECHO", r.stdout)
+        self.assertEqual(r.stderr, '')
+        return json.loads(r.stdout)
+
+    def test_stdin_and_preview(self):
+        for provider in ('codex', 'claude'):
+            text="测试‘多行’\n--options \n$(echo no-shell)"
+            self.assertEqual(self.call(text,provider),{"ok":True,"body":text+" 已处理"})
+        self.assertTrue(self.call("search",search=True)["ok"])
+        self.assertIn('Codex',self.call("search","claude",True)["error"])
+
+    def test_failures(self):
+        for provider in ('codex','claude'):
+            self.assertIn("登录",self.call("authentication",provider)['error'])
+            self.assertFalse(self.call("failed",provider)['ok'])
+        for value in ('partial','empty',5,''):
+            self.assertFalse(self.call(value)['ok'])
+        self.assertFalse(self.call("malformed",search="yes")['ok'])
+        self.assertFalse(self.call("malformed",command="other")['ok'])
+        self.assertFalse(self.call("malformed",provider="other")['ok'])
+
+    def test_feature_detection(self):
+        (self.root / "older").touch()
+        self.assertTrue(self.call("compatibility")["ok"])
+        (self.root / "incompatible").touch()
+        self.assertIn("隔离", self.call("not submitted")["error"])
+
+    def test_invalid_override_stays_local(self):
+        # An unusable override must not fall back to an installed client.
+        self.fake = Path("relative/path")
+        self.assertIn("绝对路径", self.call("not submitted")["error"])
+
+    def assert_child_stopped(self):
+        pid = int((self.root/'ready').read_text())
+        for _ in range(10):
+            try:
+                import os
+                os.kill(pid,0)
+            except ProcessLookupError:
+                return
+            time.sleep(.1)
+        self.fail("Simulator left a descendant")
+
+    def test_timeout(self):
+        res = self.call("timeout",timeout=3.0)
+        self.assertIn("过长",res["error"])
+        self.assert_child_stopped()
+
+    def test_termination(self):
+        proc = subprocess.Popen(self.cmd(15),cwd=HERE,stdin=subprocess.PIPE,stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE,text=True)
+        with proc:
+            proc.stdin.write(json.dumps(dict(op="ask",provider="codex",prompt="timeout")))
+            proc.stdin.close()
+            proc.stdin = None
+            for _ in range(75):
+                if (self.root/'ready').exists():
+                    break
+                time.sleep(.04)
+            self.assertTrue((self.root/'ready').exists())
+            proc.terminate()
+            out,err=proc.communicate(timeout=3)
+            self.assertEqual(err,'')
+            self.assertIn('取消',json.loads(out)['error'])
+            self.assert_child_stopped()
+
+
+if __name__=='__main__':
+    unittest.main(verbosity=2)

@@ -1,0 +1,315 @@
+'use strict';
+const $ = (s)=>document.querySelector(s);
+const esc = x=>String(x??'').replace(/[&<>"']/g,a=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[a]));
+const icons={
+ brand:'M5 3h13a2 2 0 0 1 2 2v15H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm2 0v17M11 9h5m-5 4h3M3 7h3M3 12h3M3 17h3',
+ plus:'M5 12h14M12 5v14',down:'m6 9 6 6 6-6',right:'m9 6 6 6-6 6',close:'M6 6l12 12M18 6 6 18',
+ refresh:'M3 11a9 9 0 0 1 15-6l2 2M20 3v5h-5M21 13a9 9 0 0 1-15 6l-2-2m0 4v-5h5',
+ story:'M5 3h14a1 1 0 0 1 1 1v16H6a2 2 0 0 1-2-2V4a1 1 0 0 1 1-1Zm15 13H6a2 2 0 0 0-2 2M8 7h8M8 11h5',
+ search:'M17.5 10.5a7 7 0 1 1-14 0 7 7 0 1 1 14 0ZM16 16l5 5',
+ doc:'M6 3h8l5 5v13H5V3h1Zm7 0v6h6M8 13h8M8 17h5',
+ arrow:'M5 19 18 6M7 6h11v11',lock:'M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3m-4 4v3',
+ next:'M3 11 21 3l-7 18-3-8-8-2ZM11 13 21 3',check:'M4 12.5 9 18 20 6',
+ copy:'M8 8h13v13H8zM4 16H3V3h13v1',
+ spark:'m10 4 1.5 5.6L17 12l-5.5 2.3L10 20l-2-5.7L3 12l5-2.4L10 4ZM19 2v6m-3-3h6M19 16v5m-2.5-2.5h5',
+ edit:'M4 16 16 4a2.8 2.8 0 0 1 4 4L8 20l-5 1 1-5Zm10-10 4 4M3 21h18',
+};
+const ic=(key,size=16)=>`<svg aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 24 24"><path d="${icons[key]||''}"/></svg>`;
+const b=(action,label,icon='',cls='btn',title='')=>`<button type="button" data-do="${esc(action)}" class="${cls}" ${title?`title="${esc(title)}" aria-label="${esc(title)}"`:''}>${icon?ic(icon):''}${esc(label)}</button>`;
+const doc=(label,url)=>`<button type="button" class="doc" data-url="${esc(url)}" title="${esc(label)}">${ic('doc')}<span>${esc(label)}</span>${ic('arrow',14)}</button>`;
+let editingBio=false, category='', pendingAI=false, aiSerial=0;
+let data, who='', tab='invite', expanded=false, search='', inFlight, timer, toastTimer, modalSubmit, busy=false;
+const person=()=>data?.people.find(p=>p.id===who);
+const modal=$('#modal');
+const groups={todo:'待推进',booked:'已约时间',wait:'等回复',ref:'同行线索',closed:'已结束',pool:'可采访'};
+let collapsed=new Set(['ref']);
+const tabs={invite:'约访话术',outline:'对外访纲',research:'资料与采访',private:'私人笔记'};
+const sent={'邀约已发':'邀约','访纲已发':'访纲','跟进已发':'跟进','已请代转':'代转'};
+const closed=['暂停','拒访','已完成'];
+const critical=[...Object.keys(sent),...closed,'已核未发','恢复','代转结束'];
+const notify=(m,ms=2600)=>{
+  clearTimeout(toastTimer);
+  const e=$('#toast');e.textContent=m;e.classList.add('on');
+  toastTimer=setTimeout(()=>e.classList.remove('on'),ms);
+};
+function problem(e){
+  const msg=e.message||String(e);
+  if(modal.open&&$('#error'))$('#error').textContent=msg;
+  else notify(msg,5600);
+}
+async function request(payload){
+  const res=await window.webkit.messageHandlers.desk.postMessage(payload);
+  if(!res?.ok)throw new Error(res?.error||'本机未返回操作结果，请刷新进度。');
+  return res;
+}
+async function write(p){return request({project:data?.project,rev:data?.rev,...p})}
+function pick(id,prefer=''){
+  if(who!==id)bioMode="research";
+  who=id;editingBio=false;
+  const p=person();
+  tab=p?.stop?(prefer==='research'?'research':'private'):(prefer||p?.tab||'invite');
+  if(p?.stop)expanded=true;
+  if(p)collapsed.delete(p.group);
+}
+function adopt(d,target='',prefer=''){
+  if(data?.project!==d.project)category='';
+  data=d;
+  const found=d.people.find(p=>p.id===target)||d.people[0];
+  pick(found?.id||'',found?.id===target?prefer:'');
+  render();
+}
+async function reload(project='',keep=true){
+  const d=await request({op:'state',project});
+  adopt(d,keep?who:'',keep?tab:'');
+}
+function render(){
+  $('#top').innerHTML=`<div class="brand">${ic('brand',33)}采访台</div><div class="divider"></div>
+    <button type="button" class="story" data-do="switch"><span>${esc(data.title||'选择选题')}</span>${ic('down')}</button>
+    <div class="fill"></div><div class="tools">${b('refresh','','refresh','icon','刷新本机记录')}
+    ${data.suggestions?.length?b('inbox','建议 '+data.suggestions.length,'spark','lite'):''}${data.project?b('brief','选题卡','story'):''}${b('new','新选题','plus','lite')}</div>`;
+  $('#names').innerHTML=`<div class="listTop"><h2>采访名单 <span class="count">${data.people.length}</span></h2>
+    ${data.project?b('add','','plus','icon add','添加联系人'):''}</div><div class="search">${ic('search')}
+    <input id="search" placeholder="搜人名、团队或渠道" type="search" value="${esc(search)}" aria-label="搜人名、团队或渠道"></div>
+    <div id="facets"></div><div id="groups"></div>${data.links.length?`<div class="recfoot">${data.links.slice(0,3).map(l=>doc(l.label.includes('通讯录')?'约访通讯录':l.label.includes('采访准备')?'采访准备稿':l.label,l.url)).join('')}</div>`:''}`;
+  $('#search').oninput=e=>{search=e.target.value;list()};
+  facets();list();view();
+}
+function list(){
+  const q=search.trim().toLowerCase();
+  const scrolly=$('#groups').scrollTop;
+  const people=data.people.filter(p=>(!category||p.drafts.cat===category)&&[p.name,p.role,p.via,p.drafts.cat,p.drafts.channel,p.drafts.aliases].join(' ').toLowerCase().includes(q));
+  $('#groups').innerHTML=Object.entries(groups).map(([g,title])=>{
+    const pool=people.filter(p=>p.group===g);
+    if(!pool.length)return '';
+    const hidden=(!q&&!category)&&(g==='closed'?!expanded:collapsed.has(g));
+    return (['closed','ref','pool'].includes(g)?`<button type="button" class="group" data-do="toggle" data-fold="${g}">${ic(hidden?'right':'down',13)} ${title} <span>${pool.length}</span></button>`:
+        `<div class="group">${title} <span>${pool.length}</span></div>`)+(hidden?'':pool.map(p=>{
+      const info=p.role||p.via||'身份待补充';
+      return `<button type="button" data-person="${esc(p.id)}" data-group="${p.group}" data-color="${data.people.indexOf(p)%3}" class="person ${who===p.id?'active':''}" aria-pressed="${p.id===who}">
+        <span class="letter">${esc([...p.name][0])}</span><span class="desc"><strong>${esc(p.name)}</strong><small title="${esc(info)}">${esc(info)}</small></span>
+        <span class="status">${esc(p.label===groups[g]?(g==='pool'?p.drafts.cat||'':''):p.label)}</span></button>`;
+    }).join(''));
+  }).join('')||`<div class="empty">${q?'没有找到匹配的人':'暂无联系人'}</div>`;
+  $('#groups').scrollTop=scrolly;
+}
+function view(){
+  const p=person();
+  $('#context').innerHTML='';
+  if(!p){
+    $('#work').innerHTML=`<div class="empty">${ic('story',34)}<h2>${data.project?'从第一位受访者开始':'为一篇稿子建个选题'}</h2>
+        <p>${data.project?'加上姓名或昵称，就可以准备邀约、记录回复和整理访纲。':'每篇稿子的联系人、约访进度和工作稿分开保存。'}</p>
+        <div class="tools">${data.project?b('add','添加联系人','plus','main')+b('assist','请 Codex 找人','spark','lite'):b('new','新选题','plus','main')}</div></div>`;
+    return;
+  }
+  $('#work').innerHTML=`<div class="hero"><div><h1>${esc(p.name)}</h1>
+    <p class="role">${esc([p.role,p.via&&p.via.length<30?p.via:''].filter(Boolean).join('　·　')||'身份待核实')}</p></div>
+    ${b('record',p.stop?'补充记录':'记进展','plus','lite')}</div>
+    <div class="tabs">${Object.entries(tabs).map(([k,label])=>`<button type="button" data-tab="${k}" class="${k===tab?'active':''}" aria-pressed="${k===tab}">${k==='private'?ic('lock',14):''}${label}</button>`).join('')}</div>
+    <div id="draft"></div><div id="bar"></div>`;
+  if(tab==='research'&&!editingBio)profile();else draft();context();$('#work').scrollTop=0;
+}
+function draft(){
+  const p=person(), priv=tab==='private'||tab==='research', locked=!priv&&p.stop;
+  const val=p.drafts[tab]||'';
+  const hints={invite:'在这里写给这位受访者的邀约，或交给 Codex 先写一版。',outline:'在这里写对方可以看到的问题。个人追问放到私人笔记。',research:'用空行分隔不同的采访与资料。网址单独占一行，即可点击查看。',private:'记录上次沟通、采访依据和只供你看的追问…'};
+  $('#draft').innerHTML=`<div class="draftinfo"><span class="dot"></span><b>${tab==='research'?'编辑公开资料':priv?'仅自己可见':locked?'已归档':(tab==='invite'&&p.invite==='已发'||tab==='outline'&&p.outline==='已发')?'本地工作稿':'草稿'}</b>
+      <span>·</span><span id="length"></span><div class="fill"></div><button type="button" class="saved" data-do="save" title="保存本地编辑 ⌘S">${ic('check',14)}${val?'已存到本机':'本地编辑'}</button></div>
+      <textarea id="editor" autocomplete="off" autocorrect="off" spellcheck="false" class="${priv?'notes':''}" aria-label="${tabs[tab]}" placeholder="${locked?'本轮已结束':hints[tab]}" ${locked?'readonly':''}>${esc(val)}</textarea>
+      <div class="under" id="under"></div>`;
+  const e=$('#editor');e.oninput=()=>{
+    clearTimeout(timer);updateDraft();
+    if(e.value.trim())timer=setTimeout(()=>saveEdit().catch(problem),700);
+  };
+  $('#bar').innerHTML=`<div class="bar">${b('assist','交给 Codex','spark','btn')}<div class="fill"></div>
+    ${tab==='research'?b('readBio','完成编辑','check','lite'):priv?b('save','保存笔记','check','lite'):locked?'':b('copy',tab==='invite'?'复制邀约':'复制访纲','copy','main')} </div>`;
+  updateDraft();
+}
+function isDirty(){return $('#editor')&&$('#editor').value!==(person()?.drafts[tab]||'')}
+function updateDraft(){
+  const t=$('#editor').value;
+  $('#length').textContent=[...t.replace(/\s/g,'')].length+' 字';
+  if(isDirty())$('.saved').innerHTML=ic('edit',13)+'待保存';
+  const links=[...new Set(t.match(/https:\/\/[^\s<>"）】]+/g)||[])].slice(0,6);
+  if(tab==='research')$('#under').textContent='标题、摘要和链接各占一行。每份资料之间空一行。';
+  else if(tab==='private')$('#under').innerHTML=links.length?links.map((url,n)=>`<button type="button" data-url="${esc(url)}">核对来源 ${n+1} ${ic('arrow',12)}</button>`).join(''):'笔记不会随邀约或访纲一起复制。';
+  else $('#under').textContent=person().stop?'本轮已停止联系。':'复制后请自行发送，再点「记进展」确认。';
+  const copy=$('[data-do="copy"]');if(copy)copy.disabled=!t.trim()||!!person().pending;
+}
+async function saveEdit(){
+  clearTimeout(timer);
+  if(inFlight)await inFlight;
+  if(!isDirty())return;
+  const e=$('#editor'), body=e.value, target=who, mode=tab;
+  if(!body.trim())throw new Error('不自动清空已有内容。可按 ⌘Z 撤回编辑，或点保存确认清空。');
+  $('.saved').textContent='正在保存…';
+  inFlight=write({op:'write',id:target,tab:mode,body}).then(d=>{
+    data=d;
+    if(e=== $('#editor') && e.value===body){
+      $('.saved').innerHTML=ic('check',14)+'已存到本机';
+      context();list();signal();
+    }
+  }).catch(err=>{if($('.saved'))$('.saved').textContent='未保存 · 重试';throw err}).finally(()=>{inFlight=null});
+  await inFlight;
+}
+function timeline(p,all=false){
+  const records=p.history.slice().reverse();
+  return `<div class="logList">${(all?records:records.slice(0,3)).map(h=>`<div class="logline"><div class="row"><span>${esc(h.event)}${h.via?' · '+esc(h.via):''}</span><time>${esc(h.logged.slice(5,10).replace('-','/'))}${all?' '+esc(h.logged.slice(11,16)):''}</time></div>
+    ${h.note||h.when||h.next?`<p>${esc([h.when,h.note,all&&h.next?'下一步 · '+h.next:''].filter(Boolean).join('　'))}</p>`:''}</div>`).join('')}</div>`;
+}
+function context(){
+  const p=person();if(!p)return;
+  const row=(k,v,blank='未确认',confirmed=false)=>`<div><dt>${k}</dt><dd class="${!v?'off':confirmed?'yes':''}">${esc(v||blank)}</dd></div>`;
+  const invite=p.invite==='已发'?(p.follow?'已发 · 已跟进':'已发'):p.invite==='已请代转'?'已请代转':(p.invite.includes('草稿')||p.drafts.invite)?'有草稿':'';
+  const prompt=p.next&&p.history.at(-1)?.next&&!p.pending&&!p.stop?p.next:p.task;
+  const quick=p.group==='pool'?'':p.stop?(p.stop==='暂停'?'恢复':''):p.pending?'':p.asked&&p.outline!=='已发'?'访纲已发':p.time?'已完成':p.group==='wait'?'收到回复':p.group==='ref'?'备注':p.reply?'同意采访'===p.reply||p.reply==='另约时间'?'时间已约':'备注':invite==='有草稿'?'邀约已发':'已联系';
+  const names={'邀约已发':'我已发出邀约','访纲已发':'我已发出访纲','收到回复':'记录回复','时间已约':'登记采访时间','备注':'补充备注','恢复':'恢复跟进','已完成':'记录已完成','已联系':'记录已联系'};
+  $('#context').innerHTML=`<div class="action" data-group="${p.group}"><h3>${ic('next',16)}${p.stop?esc(p.stop):'下一步'}</h3>
+    <p>${esc(prompt)}</p>${p.group==='pool'?b('channels','查看联系渠道','arrow','lite'):quick?b('quick-'+quick,names[quick],'','lite'):''}</div>
+    <section class="sec"><h3>约访进度</h3><dl class="meter">${row('邀约',invite,'未登记',p.invite==='已发')}${row('回复',p.reply,'未确认',!!p.reply&&p.reply!=='拒访')}${row('访纲',p.outline||(p.drafts.outline?'草稿':''),'未准备',p.outline==='已发')}${row('时间',p.time,'未约定',!!p.time)}</dl></section>
+    <section class="sec timeline"><div class="row"><h3>最近记录</h3><div class="fill"></div>${b('history','全部 '+p.history.length,'right','')}</div>${timeline(p)}</section>`;
+}
+
+let dirtySent=false;
+function signal(){
+  const value=!!(isDirty()||modal.open&&modal.dataset.change==='1');
+  if(value===dirtySent)return;
+  dirtySent=value;
+  window.webkit.messageHandlers.desk.postMessage({op:'dirty',value}).catch(()=>{});
+}
+function popup(title,body,accept='',fn=null,wide=false){
+  modalSubmit=fn;
+  modal.className=wide?'wide':'';
+  modal.dataset.change='0';
+  modal.innerHTML=`<form><div class="row heading"><h2 id="dialog-title">${esc(title)}</h2><div class="fill"></div>${b('cancel','','close','icon','关闭')}</div>${body}<p id="error" class="error" role="alert"></p>${accept?`<div class="actions">${b('cancel','取消')}<button type="submit" class="main">${esc(accept)}</button></div>`:''}</form>`;
+  if(!modal.open)modal.showModal();
+  const first=modal.querySelector('input:not([type=checkbox]),select');
+  if(first)first.focus();
+}
+function dismiss(force=false){
+  if(!force&&pendingAI){cancelAsk();return}
+  if(!force&&modal.dataset.change==='1'&&!confirm('放弃这次还没有保存的修改？'))return;
+  modal.close();modal.innerHTML='';modalSubmit=null;signal();
+}
+modal.oncancel=e=>{e.preventDefault();dismiss()};
+modal.oninput=()=>{if(modalSubmit){modal.dataset.change='1';signal()}};
+modal.onsubmit=async e=>{
+  e.preventDefault();
+  if(!modalSubmit||busy)return;
+  const send=modal.querySelector('[type=submit]');send.disabled=true;busy=true;
+  try{await modalSubmit(Object.fromEntries(new FormData(e.target)));dismiss(true)}
+  catch(err){problem(err)}finally{send.disabled=false;busy=false}
+};
+const field=(label,name,placeholder='',required=false,limit=120)=>`<label>${esc(label)}<input name="${name}" maxlength="${limit}" placeholder="${esc(placeholder)}" ${required?'required':''}></label>`;
+const area=(label,name,body='',rows=4,place='')=>`<label>${esc(label)}<textarea rows="${rows}" name="${name}" maxlength="50000" placeholder="${esc(place)}">${esc(body)}</textarea></label>`;
+const opts=(arr,sel='',labels={})=>arr.map(v=>`<option value="${esc(v)}" ${v===sel?'selected':''}>${esc(labels[v]||v)}</option>`).join('');
+const select=(label,name,items,sel='',labels={})=>`<label>${esc(label)}<select name="${name}">${opts(items,sel,labels)}</select></label>`;
+function openBrief(){
+  popup('选题卡',`<div class="hint">在本机编辑报道方向和已有材料。保留文档链接，方便从左侧打开。</div>${area('选题与证据','card',data.card,14)}${data.links.map(l=>doc(l.label,l.url)).join('')}`,'保存选题卡',async f=>{
+    adopt(await write({op:'brief',card:f.card}),who,tab);notify('选题卡已保存');
+  },true);
+}
+function openNew(){
+  popup('新选题',field('选题短名','name','例如，年轻人的宠物保险',true,60)+area('核心问题','question','',3,'这篇报道最想弄清楚什么？')+field('媒体、篇幅或交稿时间','meta','可稍后补充'),'建立选题',async f=>{
+    const d=await write({op:'new',project:f.name.trim(),card:['# '+f.name.trim(),f.meta,f.question].filter(Boolean).join('\n\n')});
+    search='';expanded=false;adopt(d);notify('选题已建立，可以添加第一位受访者了');
+  });
+}
+function openAdd(){
+  popup('添加联系人',field('姓名或公开昵称','name','姓名或昵称',true,80)+field('身份与机构','role','如产品负责人、媒体同行')+field('联系渠道','via','如微信、公开主页或工作邮箱')+area('为什么想找这位','note','',3,'一句话记下对方能回答的问题'),'加入名单',async f=>{
+    const d=await write({op:'add',...f});search='';category='';adopt(d,d.added);notify('已添加，仅登记为候选');
+  });
+}
+function record(prefer=''){
+  const p=person();
+  const events=['收到回复','索要访纲','同意采访','时间已约','另约时间','已加好友','已联系','邀约已发','访纲已发','跟进已发','已请代转','代转结束','备注','暂停','拒访','已完成','恢复','已核未发'].filter(ev=>{
+    if(ev==='备注')return true;
+    if(ev==='恢复')return p.stop==='暂停';
+    if(ev==='已核未发')return !!p.pending;
+    if(sent[ev])return p.pending?sent[ev]===p.pending:!p.checks[sent[ev]];
+    if(p.stop)return false;
+    if(ev==='代转结束')return p.invite==='已请代转';
+    if(ev==='另约时间')return !!p.time||p.reply==='同意采访';
+    return true;
+  });
+  const labels={'索要访纲':'对方想先看访纲','邀约已发':'我已发出邀约','访纲已发':'我已发出访纲','时间已约':'已确定采访时间','跟进已发':'我已发出跟进消息','已核未发':'已核实上次未发出','已完成':'采访已完成','恢复':'恢复跟进','备注':'只补充备注'};
+  popup(`记进展 · ${p.name}`,`<div class="hint">只记录实际发生的事。这里不会发送消息。</div>
+    ${select('本次进展','event',events,prefer||'备注',labels)}<div id="extra"></div>
+    ${field('渠道（可选）','via',p.via||'如微信、邮件、即刻')}
+    ${area('简短记录','note','',3,'对方的要求或需要记住的细节，不必粘贴完整聊天')}
+    <div id="later">${field('下一步（可选）','next','如周三核对对方方便的时间')}</div><div id="confirm"></div>`,'记入进度',async f=>{
+      const d=await write({...f,op:'record',id:who,confirm:f.confirm==='on'});
+      adopt(d,who);notify('已记入进度');
+    });
+  const type=modal.querySelector('[name=event]');
+  const change=()=>{
+    const ev=type.value, peers=data.people.filter(r=>r.id!==p.id&&!r.checks['代转']);
+    const extra=ev==='时间已约'?field('双方确认的时间','when','请写明日期、时区和时刻',true):
+      ev==='已请代转'?select('代转人','intermediary',peers.map(r=>r.id),'',Object.fromEntries(peers.map(r=>[r.id,r.name]))):
+      ev==='索要访纲'?'<p class="hint">只记为想看访纲，保留实际采访意向和时间。</p>':'';
+    $('#extra').innerHTML=extra;
+    $('#later').hidden=closed.includes(ev)||!!p.stop;
+    const ack=ev==='拒访'?'确认停止本轮联系和同行代转':ev==='暂停'?'暂停跟进，直到我明确恢复':ev==='恢复'?'确认要恢复此人的跟进':ev==='已核未发'?'已经查清原消息未发出':ev==='代转结束'?'已核实代转未成':ev==='已完成'?'采访已完成，停止跟进':'我确认这条消息已经发出';
+    $('#confirm').innerHTML=critical.includes(ev)?`<label class="check"><input type="checkbox" name="confirm" required>${ack}</label>`:'';
+    const disabled=ev==='已请代转'&&!peers.length;
+    modal.querySelector('[type=submit]').disabled=disabled;
+    $('#error').textContent=disabled?'请先把代转人单独加入名单，或核对其联系状态。':'';
+  };
+  type.onchange=change;change();
+}
+async function action(a,el){
+  if(a==='cancel'){dismiss();return}
+  if(a==='stopAsk'){cancelAsk();return}
+  if(a==='askNow'){askNow().catch(problem);return}
+  if(el.dataset.url){await request({op:'open',url:el.dataset.url});return}
+  if(a==='toggle'){const g=el.dataset.fold;if(g==='closed')expanded=!expanded;else if(collapsed.has(g))collapsed.delete(g);else collapsed.add(g);list();return}
+  if(a==='refresh'&&isDirty()&&!inFlight&& !confirm('仍有未保存的文字。确定放弃本地修改，读取最新内容？'))return;
+  if(a==='refresh'&&!inFlight){clearTimeout(timer);await reload(data?.project||'');signal();notify('已读取最新记录');return}
+  if(a==='save'&&isDirty()&&!$('#editor').value.trim()){
+    if(inFlight)await inFlight;
+    if(!confirm('确认清空当前这份文字？'))return;
+    adopt(await write({op:'write',id:who,tab,body:'',clear:true}),who,tab);signal();return;
+  }
+  await saveEdit();signal();
+  if(el.dataset.person){pick(el.dataset.person);list();view();return}
+  if(el.dataset.tab){if(el.dataset.tab==='research')bioMode='research';pick(who,el.dataset.tab);if(person().stop)tab=el.dataset.tab;view();return}
+  if(plusAction(a))return;
+  if(a.startsWith('quick-')){record(a.slice(6));return}
+  if(a.startsWith('proj-')){
+    const idx=Number(a.slice(5)),d=await request({op:'state',project:data.projects[idx]});
+    dismiss(true);search='';expanded=false;adopt(d);return;
+  }
+  switch(a){
+    case 'save':notify('已存到本机');break;
+    case 'refresh':await reload(data.project);notify('已读取最新记录');break;
+    case 'switch':popup('切换选题',data.projects.map((name,n)=>b('proj-'+n,name,data.project===name?'check':'story','entry')).join('')+b('new','新选题','plus','entry'));break;
+    case 'new':openNew();break;
+    case 'brief':openBrief();break;
+    case 'add':openAdd();break;
+    case 'record':record();break;
+    case 'history':popup('进度记录 · '+person().name,'<p class="hint">显示本机登记时间，实际约定以记录内容为准。</p>'+timeline(person(),true));break;
+    case 'assist':assist();break;
+    case 'copy':{
+      if(!['invite','outline'].includes(tab)||person().stop||person().pending)return;
+      const text=person().drafts[tab]?.trim();
+      if(!text)return;
+      const latest=await request({op:'plan',project:data.project});
+      if(latest.rev!==data.rev)throw new Error('进度或稿件有更新，请先刷新核对。');
+      await request({op:'copy',text});notify('已复制'+(tab==='invite'?'邀约':'访纲')+'，尚未发送');break;
+    }
+  }
+}
+document.addEventListener('click',async e=>{
+  const el=e.target.closest('button');
+  if(!el||el.getAttribute('type')==='submit'||el.disabled||busy)return;
+  busy=true;
+  try{await action(el.dataset.do||'',el)}catch(err){problem(err)}finally{busy=false}
+});
+document.addEventListener('keydown',e=>{
+  if(!(e.metaKey||e.ctrlKey)||modal.open)return;
+  if(e.key.toLowerCase()==='s'&&$('#editor')){e.preventDefault();$('.saved').click()}
+  if(e.key.toLowerCase()==='f'&&$('#search')){e.preventDefault();$('#search').focus();$('#search').select()}
+});
+document.addEventListener('input',e=>{if(e.target.id==='editor')signal()});
+document.addEventListener('DOMContentLoaded',()=>reload().catch(err=>{
+  $('#work').innerHTML=`<div class="empty"><h2>暂时无法读取采访工作</h2><p>${esc(err.message)}</p>${b('refresh','重试','refresh','lite')}</div>`;
+}));
