@@ -79,9 +79,17 @@ main{padding:0 var(--edge)}
 .group-title{color:var(--muted);width:100%;justify-content:flex-start;font-size:13px;letter-spacing:.03em}
 .group-title span{font-size:12px;font-weight:500;font-variant-numeric:tabular-nums}
 .group-title svg{margin-left:auto}
-.person{display:flex;width:100%;text-align:left;gap:12px;padding:13px 0;line-height:1.4}
-.person+.person{border-top:1px solid #e9eee7}
-.avatar{display:grid;place-items:center;width:41px;height:41px;border-radius:50%;flex:none;background:#daebe3;color:#14554b;font:650 19px var(--serif)}
+.person-row{display:flex;align-items:center;margin-right:-10px}
+.person-row+.person-row{border-top:1px solid #e9eee7}
+.person{display:flex;flex:1;text-align:left;gap:12px;padding:13px 0;line-height:1.4}
+.roster-more{align-self:stretch}
+.roster-more svg{stroke-width:3.6}
+.roster-menu button{display:flex;width:100%;justify-content:flex-start;min-height:52px;gap:12px;font-size:16px}
+.roster-menu button+button{border-top:1px solid #e9eee7}
+.roster-menu .hint{margin-top:10px}
+.avatar{position:relative;display:grid;place-items:center;width:41px;height:41px;border-radius:50%;flex:none;background:#daebe3;color:#14554b;font:650 19px var(--serif)}
+.avatar svg{position:absolute;right:-2px;bottom:-2px;background:var(--paper);border-radius:50%;padding:1px}
+.avatar svg,.roster-menu .marked svg{color:#95610e;fill:#f3bd4f}
 .avatar.c1{color:#9b5c33;background:#f3e6d9}
 .avatar.c2{color:#475f71;background:#e0eaee}
 .avatar.c3{color:#606849;background:#ebe9dc}

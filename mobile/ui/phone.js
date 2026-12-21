@@ -6,6 +6,9 @@
     '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'
   }[c]));
   const icons = {
+    more:'M5 12h.01M12 12h.01M19 12h.01',
+    star:'M12 2.5 15 9l7 .8-5.2 4.9 1.4 7-6.2-3.5-6.2 3.5 1.4-7L2 9.8 9 9Z',
+    aside:'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M8 12h8',
     brand:'M5 3h13a2 2 0 0 1 2 2v15H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm2 0v17M11 9h5m-5 4h3M3 7h3M3 12h3M3 17h3',
     down:'m6 9 6 6 6-6',right:'m9 6 6 6-6 6',back:'m15 6-6 6 6 6',close:'M6 6l12 12M18 6 6 18',
     plus:'M5 12h14M12 5v14',check:'M4 12.5 9 18 20 6',edit:'M4 16 16 4a2.8 2.8 0 0 1 4 4L8 20l-5 1 1-5Zm10-10 4 4M3 21h18',
@@ -22,15 +25,16 @@
   const field = (name,title,placeholder='',maxlength=180,required=false) =>
     `<label>${title}<input name="${name}" maxlength="${maxlength}" placeholder="${esc(placeholder)}"${required?' required':''}></label>`;
   const note = placeholder => `<label>简短记录<textarea name="note" rows="3" maxlength="1200" placeholder="${placeholder}"></textarea></label>`;
-  const groups = {todo:'待推进',booked:'已约时间',wait:'等回复',ref:'同行线索',pool:'可采访',closed:'已结束'};
+  const groups = {starred:'星标受访者',todo:'待推进',booked:'已约时间',wait:'等回复',ref:'同行线索',pool:'可采访',closed:'已结束',deferred:'暂不考虑'};
+  const section = p => ['starred','deferred'].includes(p.drafts.roster)?p.drafts.roster:p.group;
   const tabs = {invite:'约访话术',outline:'对外访纲',research:'资料与采访',private:'私人笔记'};
   const sub = {research:'公开资料',channel:'联系渠道',interview:'我的采访'};
-  const labels = {...tabs,...sub};
+  const labels = {...tabs,...sub,roster:'名单标记'};
   const sent = {'邀约已发':'邀约','访纲已发':'访纲','跟进已发':'跟进','已请代转':'代转'};
   const stop = ['暂停','拒访','已完成'];
   const profile = key => Object.hasOwn(sub,key);
   let state, focusId='', tab='', search='', category='', filter='', listScroll=0;
-  const folded = new Set(['closed','ref']);
+  const folded = new Set(['closed','ref','deferred']);
   let busy=false, dirty=false, submitHandler, toastTimer, review;
   const current = () => state?.people.find(p=>p.id===focusId);
   const title = () => state?.title||state?.project||'选择选题';
@@ -49,6 +53,10 @@
   async function request(req) {
     const result=await window.deskRequest(req,state);
     if(result?.code==='changed'&&result.latest) {
+      if(req.tab==='roster'){
+        updateList(result.latest);
+        throw Error('这位受访者的记录已有更新。已刷新名单，请核对后重新选择。');
+      }
       showUpdate(req,result);
       throw Error(req.op==='undoPhase'?'已显示最新记录，本次没有撤回。请核对后再操作。':'有新记录。你的内容还在，核对后再保存。');
     }
@@ -145,7 +153,7 @@
     const p=current();
     if(!p) { focusId='';return; }
     tab=page || (p.stop?'private':p.label==='初访已完成'?'interview':p.tab||'invite');
-    folded.delete(p.group);
+    folded.delete(section(p));
   }
   function resetFilters() { category='';filter='';search='';listScroll=0; }
   async function reload(project=state?.project||'') {
@@ -182,7 +190,7 @@
     const q=search.trim().toLowerCase();
     const shown=state.people.filter(p=>(!category||p.drafts.cat===category)&&[p.name,p.role,p.via,p.drafts.cat,p.drafts.channel,p.drafts.aliases].join(' ').toLowerCase().includes(q));
     const chips=$('.chips'),x=chips.scrollLeft;
-    const counts=Object.entries(groups).map(([group,label])=>[group,label,shown.filter(p=>p.group===group)]);
+    const counts=Object.entries(groups).map(([group,label])=>[group,label,shown.filter(p=>section(p)===group)]);
     chips.innerHTML=[['','全部',shown],...counts].filter(([key,,rows])=>!key||key===filter||rows.length).map(([key,label,rows])=>
       `<button type="button" data-group="${key}" aria-pressed="${key===filter}">${label}<span>${rows.length}</span></button>`).join('');
     chips.scrollLeft=x;
@@ -192,14 +200,45 @@
       const head=`<button type="button" class="group-title" data-fold="${key}" aria-expanded="${!hidden}">${label}<span>${rows.length}</span>${icon(hidden?'right':'down',15)}</button>`;
       return `<section class="group">${q||category||filter?'<div class="group-title flex">'+label+' · '+rows.length+'</div>':head}${hidden?'':rows.map(p=>{
         const desc=p.role||p.via||p.drafts.cat||'身份待核实';
-        const status=key==='pool'&&p.drafts.cat?p.drafts.cat:p.label;
-        return `<button type="button" class="person" data-person="${esc(p.id)}">
-          <span class="avatar c${state.people.indexOf(p)%4}" aria-hidden="true">${esc([...p.name][0])}</span>
-          <span class="grow"><strong class="truncate">${esc(p.name)}</strong><small class="truncate">${esc(desc)}</small></span>
-          <span class="badge truncate ${key}">${esc(status)}</span>
-        </button>`;
+        const status=p.group==='pool'&&p.drafts.cat?p.drafts.cat:p.label;
+        return `<div class="person-row">
+          <button type="button" class="person" data-person="${esc(p.id)}">
+            <span class="avatar c${state.people.indexOf(p)%4}" aria-hidden="true">${esc([...p.name][0])}${key==='starred'?icon('star',17):''}</span>
+            <span class="grow"><strong class="truncate">${esc(p.name)}</strong><small class="truncate">${esc(desc)}</small></span>
+            <span class="badge truncate ${esc(p.group)}">${esc(status)}</span>
+          </button>
+          <button type="button" class="icon roster-more" data-more="${esc(p.id)}" aria-label="${esc(p.name)}的更多操作" aria-haspopup="dialog" aria-controls="sheet">${icon('more',22)}</button>
+        </div>`;
       }).join('')}</section>`;
     }).join('')||`<div class="empty">${icon('search',28)}<p>${state.people.length?'没有符合条件的人':'还没有联系人'}</p>${state.people.length?button('clear','清除筛选'):''}</div>`;
+  }
+  function rosterMenu(id) {
+    const p=state.people.find(row=>row.id===id);
+    if(!p)return;
+    const starred=section(p)==='starred',deferred=section(p)==='deferred';
+    openSheet(p.name,`<div class="roster-menu" data-id="${esc(id)}">
+      ${button('starred',starred?'取消星标':'星标受访者','star',starred?'marked':'')}
+      ${button('deferred',deferred?'恢复考虑':'暂不考虑',deferred?'back':'aside','')}
+      <p class="hint">只调整名单分组，保留原有的约访进度和资料。</p>
+    </div>`);
+  }
+  function updateList(latest) {
+    const top=window.scrollY,x=$('.chips').scrollLeft;
+    dismiss(true);
+    state=latest;
+    render();
+    $('.chips').scrollLeft=x;
+    window.scrollTo(0,top);
+  }
+  async function setRoster(mark) {
+    const id=$('.roster-menu',sheet)?.dataset.id;
+    const p=state.people.find(row=>row.id===id);
+    if(!p)return;
+    const body=p.drafts.roster===mark?'':mark;
+    const result=await write({op:'write',id,tab:'roster',body,clear:!body});
+    updateList(result);
+    const message=body?'已移至「'+groups[body]+'」':mark==='starred'?'已取消星标':'已恢复考虑';
+    notify(message+(window.deskSyncLabel==='我的网盘'?'，请存回网盘':''));
   }
   function historyList(p,all=false) {
     let rows=p.history.slice().reverse();
@@ -431,6 +470,8 @@
   }
   async function act(el) {
     const d=el.dataset;
+    if(d.more)return rosterMenu(d.more);
+    if(d.do==='starred'||d.do==='deferred')return setRoster(d.do);
     if(d.person)return enter(d.person);
     if(d.project!==undefined){await reload(state.projects[Number(d.project)]);dismiss(true);return;}
     if(d.tab){tab=d.tab;showTab();return;}

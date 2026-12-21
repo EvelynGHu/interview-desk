@@ -59,6 +59,31 @@ class Desk(unittest.TestCase):
         run_json("desk.py", (self.work/self.project, "record"),
                  dict(id=who, event=event, **details))
 
+    def test_roster_marks_are_not_progress(self):
+        a = self.start()
+        self.edit("write", id=a, tab="research", body="模拟资料")
+        b = self.edit("add", name="受访者乙")["added"]
+        self.event(a, "初访已完成")
+        original = self.person(a)
+        old_log = (self.work / self.project / "进度.json").read_bytes()
+        revision = self.state["rev"]
+        for value in ("starred", "deferred", ""):
+            self.edit("write", id=a, tab="roster", body=value, clear=not value)
+            self.state = self.call("state", project=self.project)
+            row = self.person(a)
+            self.assertEqual(row["drafts"], dict(original["drafts"], roster=value))
+            for key in ("label", "tab", "group", "history", "checks", "phase"):
+                self.assertEqual(row[key], original[key])
+            self.assertNotIn("roster", self.person(b)["drafts"])
+        self.assertEqual(old_log, (self.work / self.project / "进度.json").read_bytes())
+        self.edit("write", False, id=a, tab="roster", body="starred", rev=revision)
+        for invalid in ("", "unknown", " starred "):
+            self.edit("write", False, id=a, tab="roster", body=invalid)
+        self.event(a, "拒访", confirm=True)
+        self.edit("write", id=a, tab="roster", body="starred")
+        self.assertEqual(self.person(a)["stop"], "拒访")
+        self.edit("write", False, id=a, tab="invite", body="模拟邀约")
+
     def test_project_and_brief(self):
         self.assertEqual(self.call("state")["projects"], [])
         self.edit("new")

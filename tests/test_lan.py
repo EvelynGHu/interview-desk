@@ -143,6 +143,22 @@ class Phone(unittest.TestCase):
         undo = self.post({**edit, "op": "undoPhase", "rev": saved["rev"]})
         self.assertEqual(undo["rev"], harness.run(self.root, read)["rev"])
 
+    def test_roster_marks_round_trip(self):
+        self.login()
+        read = {"op": "state", "project": demo.PROJECT}
+        edit = {**read, "op": "write", "id": "demo01", "tab": "roster"}
+        state = self.post(read)
+        before = next(p for p in state["people"] if p["id"] == "demo01")
+        for i, mark in enumerate(("starred", "deferred", "")):
+            req = {**edit, "body": mark, "clear": not mark, "rev": state["rev"]}
+            state = self.post(req) if i != 1 else harness.run(self.root, req)
+            check = harness.run(self.root, read) if i != 1 else self.post(read)
+            after = next(p for p in check["people"] if p["id"] == "demo01")
+            self.assertEqual(after["drafts"], dict(before["drafts"], roster=mark))
+            self.assertEqual(before["history"], after["history"])
+            self.assertEqual(before["group"], after["group"])
+            self.assertEqual(self.post(req, 409)["code"], "stale")
+
     def test_rotate_expire_stop(self):
         self.login()
         self.info("lanStart")

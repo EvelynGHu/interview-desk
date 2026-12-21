@@ -12,7 +12,7 @@ from uuid import uuid4
 
 from desk import apply, save, check, SENT, STOP, PHASES
 
-BODY = ("invite", "outline", "private", "research", "channel", "interview")
+BODY = ("invite", "outline", "private", "research", "channel", "interview", "roster")
 LOG, TEXT, CARD = "进度.json", "工作稿.json", "选题卡.md"
 EDIT = ("new", "add", "record", "write", "brief", "archive", "undoPhase")
 BRIDGE_EVENTS = {"已加好友", "已联系", "收到回复", "索要访纲", "同意采访", "时间已约",
@@ -232,6 +232,8 @@ def run(root, req):
                 require(who in rows and tab in BODY, "请核对受访者和稿件类别")
                 require(tab not in ("invite", "outline") or not rows[who]["stop"], "已停止联系，只能补充内部材料")
                 draft = text(req, "body", 300000 if tab == "interview" else 70000)
+                if tab == "roster":
+                    require(req.get("body") in ("starred", "deferred", ""), "请核对名单标记")
                 require(draft or req.get("clear") is True, "清空稿件需再次确认")
                 docs.setdefault(who,{})[tab] = req["body"] if draft else ""
                 save(folder/TEXT,docs)

@@ -2,6 +2,9 @@
 const $ = (s)=>document.querySelector(s);
 const esc = x=>String(x??'').replace(/[&<>"']/g,a=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[a]));
 const icons={
+ star:'M12 2.8 15 9l6.8 1-4.9 4.8 1.1 6.7-6-3.2-6 3.2 1.1-6.7L2.2 10 9 9Z',
+ later:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM8 12h8',
+ restore:'M3 10a9 9 0 1 1 2 8M3 4v6h6',
  brand:'M5 3h13a2 2 0 0 1 2 2v15H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm2 0v17M11 9h5m-5 4h3M3 7h3M3 12h3M3 17h3',
  plus:'M5 12h14M12 5v14',down:'m6 9 6 6 6-6',right:'m9 6 6 6-6 6',close:'M6 6l12 12M18 6 6 18',
  refresh:'M3 11a9 9 0 0 1 15-6l2 2M20 3v5h-5M21 13a9 9 0 0 1-15 6l-2-2m0 4v-5h5',
@@ -21,8 +24,8 @@ let editingBio=false, category='', pendingAI=false, aiSerial=0;
 let data, who='', tab='invite', expanded=false, search='', inFlight, timer, toastTimer, modalSubmit, busy=false;
 const person=()=>data?.people.find(p=>p.id===who);
 const modal=$('#modal');
-const groups={todo:'待推进',booked:'已约时间',wait:'等回复',ref:'同行线索',closed:'已结束',pool:'可采访'};
-let collapsed=new Set(['ref']);
+const groups={starred:'星标受访者',todo:'待推进',booked:'已约时间',wait:'等回复',ref:'同行线索',closed:'已结束',pool:'可采访',deferred:'暂不考虑'};
+let collapsed=new Set(['ref','deferred']);
 const tabs={invite:'约访话术',outline:'对外访纲',research:'资料与采访',private:'私人笔记'};
 const sent={'邀约已发':'邀约','访纲已发':'访纲','跟进已发':'跟进','已请代转':'代转'};
 const closed=['暂停','拒访','已完成'];
@@ -61,6 +64,12 @@ async function saveWithRevision(p,base){
   if(p.op==='brief'&&base.card!==current.card)throw Error('选题卡有新修改。请保留当前文字，再刷新查看。');
   if(p.op==='write'){
     if(!a||!b||a.name!==b.name||a.stop!==b.stop||a.pending!==b.pending)throw Error('受访者状态有变化。请先保留当前文字，刷新后核对。');
+    if(p.tab==='roster'){
+      if((a.drafts.roster||'')!==(b.drafts.roster||'')&&(b.drafts.roster||'')!==p.body)
+        throw Error('名单标记已在别处修改，请刷新后重新选择。');
+      const currentEditor=before(who)?.drafts[tab], latestEditor=after(who)?.drafts[tab];
+      if(currentEditor!==latestEditor)throw Error('当前稿件已在别处修改，请刷新后重试。');
+    }
     if((b.drafts[p.tab]||'')===p.body)return current;
     if(a.drafts[p.tab]!==b.drafts[p.tab])throw Error('同一份文字已在别处修改。当前输入仍保留，请先复制，再刷新核对。');
   }
@@ -91,13 +100,14 @@ function pick(id,prefer=''){
   const p=person();
   tab=p?.stop?(['research','chat'].includes(prefer)?prefer:'private'):(prefer||p?.tab||'invite');
   if(!prefer&&tab==='research'&&p?.label==='初访已完成')bioMode='interview';
-  if(p?.stop)expanded=true;
-  if(p)collapsed.delete(p.group);
+  if(p&&rosterGroup(p)==='closed')expanded=true;
+  if(p&&rosterGroup(p)!=='deferred')collapsed.delete(rosterGroup(p));
 }
 function adopt(d,target='',prefer=''){
-  if(data?.project!==d.project)category='';
+  if(data?.project!==d.project){category='';collapsed.add('deferred')}
   data=d;
-  const found=d.people.find(p=>p.id===target)||d.people[0];
+  const found=d.people.find(p=>p.id===target)||d.people.find(p=>rosterGroup(p)==='starred')||
+    d.people.find(p=>rosterGroup(p)!=='deferred')||d.people[0];
   pick(found?.id||'',found?.id===target?prefer:'');
   render();
 }
@@ -121,20 +131,122 @@ function render(){
   window.mountPhone?.();
   window.mountConnect?.();
 }
+// Roster marks only change the list. Keep the underlying interview stage and restrictions.
+function rosterGroup(p){
+  const mark=p.drafts.roster;
+  return mark==='starred'||mark==='deferred'?mark:p.group;
+}
+const moreButton=id=>[...document.querySelectorAll('[data-more]')].find(el=>el.dataset.more===id);
+let menuAnchor=null,menuScrollTop=0;
+const rosterMenu=document.createElement('div');
+rosterMenu.className='roster-menu';
+rosterMenu.id='roster-menu';
+rosterMenu.hidden=true;
+rosterMenu.setAttribute('role','menu');
+document.body.append(rosterMenu);
+function closeRosterMenu(refocus=false){
+  if(!menuAnchor)return;
+  const anchor=menuAnchor;
+  menuAnchor=null;
+  anchor.setAttribute('aria-expanded','false');
+  rosterMenu.hidden=true;
+  rosterMenu.replaceChildren();
+  if(refocus&&anchor.isConnected)anchor.focus({preventScroll:true});
+}
+function openRosterMenu(id){
+  const anchor=moreButton(id),p=data.people.find(item=>item.id===id);
+  if(menuAnchor===anchor){closeRosterMenu(true);return}
+  closeRosterMenu();
+  if(!anchor||!p)return;
+  menuAnchor=anchor;
+  menuScrollTop=$('#groups').scrollTop;
+  const mark=p.drafts.roster||'';
+  const option=(value,icon,label)=>`<button type="button" role="menuitem" data-do="mark" data-id="${esc(id)}" data-before="${esc(mark)}" data-value="${value}">${ic(icon,17)}${label}</button>`;
+  rosterMenu.setAttribute('aria-label',p.name+'的名单操作');
+  rosterMenu.innerHTML=option(mark==='starred'?'':'starred','star',mark==='starred'?'取消星标':'星标受访者')+
+    option(mark==='deferred'?'':'deferred',mark==='deferred'?'restore':'later',mark==='deferred'?'恢复考虑':'暂不考虑');
+  anchor.setAttribute('aria-expanded','true');
+  rosterMenu.hidden=false;
+  const rect=anchor.getBoundingClientRect(),height=rosterMenu.offsetHeight;
+  rosterMenu.style.left=Math.max(8,rect.right-rosterMenu.offsetWidth)+'px';
+  rosterMenu.style.top=(rect.bottom+height+12<innerHeight?rect.bottom+4:rect.top-height-4)+'px';
+  rosterMenu.firstElementChild.focus({preventScroll:true});
+}
+document.addEventListener('pointerdown',e=>{
+  if(menuAnchor&&!menuAnchor.contains(e.target)&&!rosterMenu.contains(e.target))closeRosterMenu();
+},true);
+document.addEventListener('focusin',e=>{
+  if(menuAnchor&&!menuAnchor.contains(e.target)&&!rosterMenu.contains(e.target))closeRosterMenu();
+});
+document.addEventListener('keydown',e=>{
+  if(!menuAnchor)return;
+  if(e.key==='Escape'){e.preventDefault();closeRosterMenu(true)}
+  if(['ArrowUp','ArrowDown','Home','End'].includes(e.key)){
+    e.preventDefault();
+    const [first,last]=rosterMenu.children;
+    (e.key==='Home'||(e.key!=='End'&&document.activeElement===last)?first:last).focus({preventScroll:true});
+  }
+  if(e.key==='Tab')closeRosterMenu(true);
+});
+window.addEventListener('resize',()=>closeRosterMenu());
+window.addEventListener('blur',()=>closeRosterMenu());
+document.addEventListener('scroll',e=>{if(menuAnchor&&e.target.id==='groups'&&e.target.scrollTop!==menuScrollTop)closeRosterMenu()},true);
+
+function rosterIndicator(){
+  const head=$('#work .hero h1'),mark=person()?.drafts.roster;
+  if(!head)return;
+  head.querySelector('.hero-mark')?.remove();
+  if(mark==='starred'||mark==='deferred'){
+    const star=mark==='starred';
+    head.insertAdjacentHTML('beforeend',`<span class="hero-mark ${star?'starred':''}" aria-label="${star?'星标受访者':'暂不考虑'}">${star?ic('star',17):'暂不考虑'}</span>`);
+  }
+}
+
+async function markPerson(el){
+  const {id,value,before}=el.dataset;
+  const target=data.people.find(item=>item.id===id);
+  if(!target||(target.drafts.roster||'')!==before)throw Error('名单标记已变化，请刷新后重新选择。');
+  const old=person();
+  const result=await write({op:'write',tab:'roster',id,body:value,clear:!value});
+  data=result;
+  if(!value){
+    collapsed.delete(target.group);
+    if(target.group==='closed')expanded=true;
+  }
+  list();
+  // A revision retry can include unrelated edits made on another device.
+  const comparable=p=>p&&JSON.stringify({...p,drafts:{...p.drafts,roster:''}});
+  if(comparable(old)!==comparable(person())&&!isDirty()&&!editingBio)view();
+  rosterIndicator();
+  const next=moreButton(id)||$('#groups [data-fold="deferred"]');
+  if(next&&document.activeElement===document.body){
+    next.focus({preventScroll:true});
+    if(value!=='deferred')next.scrollIntoView({block:'nearest'});
+  }
+  const msg=value==='starred'?'已加入星标受访者':value==='deferred'?'已移到名单底部的「暂不考虑」':before==='starred'?'已取消星标':'已恢复考虑';
+  notify(target.name+' · '+msg);
+}
 function list(){
+  closeRosterMenu();
   const q=search.trim().toLowerCase();
   const scrolly=$('#groups').scrollTop;
   const people=data.people.filter(p=>(!category||p.drafts.cat===category)&&[p.name,p.role,p.via,p.drafts.cat,p.drafts.channel,p.drafts.aliases].join(' ').toLowerCase().includes(q));
   $('#groups').innerHTML=Object.entries(groups).map(([g,title])=>{
-    const pool=people.filter(p=>p.group===g);
+    const pool=people.filter(p=>rosterGroup(p)===g);
     if(!pool.length)return '';
     const hidden=(!q&&!category)&&(g==='closed'?!expanded:collapsed.has(g));
-    return (['closed','ref','pool'].includes(g)?`<button type="button" class="group" data-do="toggle" data-fold="${g}">${ic(hidden?'right':'down',13)} ${title} <span>${pool.length}</span></button>`:
-        `<div class="group">${title} <span>${pool.length}</span></div>`)+(hidden?'':pool.map(p=>{
+    const foldable=['closed','ref','pool','deferred'].includes(g)&&!q&&!category;
+    return (foldable?`<button type="button" class="group" data-do="toggle" data-fold="${g}" aria-expanded="${!hidden}">${ic(hidden?'right':'down',13)} ${title} <span>${pool.length}</span></button>`:
+        `<div class="group ${g}">${g==='starred'?ic('star',13):''}${title} <span>${pool.length}</span></div>`)+(hidden?'':pool.map(p=>{
       const info=p.role||p.via||'身份待补充';
-      return `<button type="button" data-person="${esc(p.id)}" data-group="${p.group}" data-color="${data.people.indexOf(p)%3}" class="person ${who===p.id?'active':''}" aria-pressed="${p.id===who}">
-        <span class="letter">${esc([...p.name][0])}</span><span class="desc"><strong>${esc(p.name)}</strong><small title="${esc(info)}">${esc(info)}</small></span>
-        <span class="status">${esc(p.label===groups[g]?(g==='pool'?p.drafts.cat||'':''):p.label)}</span></button>`;
+      const label=p.label===groups[g]?(g==='pool'?p.drafts.cat||'':''):p.label;
+      return `<div class="roster-row">
+        <button type="button" data-person="${esc(p.id)}" data-group="${p.group}" data-color="${data.people.indexOf(p)%3}" class="person ${who===p.id?'active':''}" aria-pressed="${p.id===who}">
+          <span class="letter">${esc([...p.name][0])}</span><span class="desc"><strong title="${esc(p.name)}">${esc(p.name)}</strong><small title="${esc(info)}">${esc(info)}</small>
+          ${label?`<span class="status" title="${esc(label)}">${esc(label)}</span>`:''}</span>
+        </button>
+        <button type="button" class="roster-more" data-do="more" data-more="${esc(p.id)}" title="${esc(p.name)}的更多操作" aria-label="${esc(p.name)}的更多操作" aria-haspopup="menu" aria-controls="roster-menu" aria-expanded="false"><svg width="18" height="16" viewBox="0 0 18 16" aria-hidden="true"><circle cx="3" cy="8" r="1.5"/><circle cx="9" cy="8" r="1.5"/><circle cx="15" cy="8" r="1.5"/></svg></button>
+      </div>`;
     }).join(''));
   }).join('')||`<div class="empty">${q?'没有找到匹配的人':'暂无联系人'}</div>`;
   $('#groups').scrollTop=scrolly;
@@ -153,6 +265,7 @@ function view(){
     ${b('record',p.stop?'补充记录':'记进展','plus','lite')}</div>
     <div class="tabs">${Object.entries(tabs).map(([k,label])=>`<button type="button" data-tab="${k}" class="${k===tab?'active':''}" aria-pressed="${k===tab}">${k==='private'?ic('lock',14):''}${label}</button>`).join('')}</div>
     <div id="draft"></div><div id="bar"></div>`;
+  rosterIndicator();
   if(tab==='chat'&&window.mountConversation){context();$('#work').scrollTop=0;return}
   if(tab==='research'&&!editingBio)profile();else draft();context();$('#work').scrollTop=0;
 }
@@ -334,7 +447,10 @@ async function action(a,el){
     if(!confirm('确认清空当前这份文字？'))return;
     adopt(await write({op:'write',id:who,tab,body:'',clear:true}),who,tab);signal();return;
   }
+  if(a==='mark')closeRosterMenu();
   await saveEdit();signal();
+  if(a==='more'){openRosterMenu(el.dataset.more);return}
+  if(a==='mark'){await markPerson(el);return}
   if(el.dataset.person){pick(el.dataset.person);list();view();return}
   if(el.dataset.tab){if(el.dataset.tab==='research')bioMode='research';pick(who,el.dataset.tab);if(person().stop)tab=el.dataset.tab;view();return}
   if(plusAction(a))return;

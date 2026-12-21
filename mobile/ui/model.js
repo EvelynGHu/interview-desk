@@ -12,7 +12,7 @@
   const bridge = new Set([...confirm, ...reply, ...phases, "已加好友", "已联系", "备注"]);
   const events = new Set([...bridge, "候选", "邀约草拟", "访纲草拟", "发送待核"]);
   const fields = new Set("id name event role via thread ref action when next note".split(" "));
-  const tabs = new Set(["invite", "outline", "private", "research", "channel", "interview"]);
+  const tabs = new Set(["invite", "outline", "private", "research", "channel", "interview", "roster"]);
   const edits = new Set(["new", "add", "record", "write", "brief", "undoPhase"]);
   const stale = "已有更新。请先保留手上的文字，再刷新查看新版。";
   const badData = "请检查进度或工作稿的文件格式";
@@ -268,6 +268,7 @@
       const event = tab === "invite" ? "邀约草拟" : tab === "outline" ? "访纲草拟" : "";
       requireThat(!event || !r.stop, "已停止联系，只能补充内部材料");
       const draft = text(req, "body", tab === "interview" ? 300000 : 70000);
+      if (tab === "roster") requireThat(["starred", "deferred", ""].includes(req.body), "请核对名单标记");
       requireThat(draft || req.clear === true, "清空稿件需再次确认");
       // Define a data property even if an imported Mac identifier is "__proto__".
       Object.defineProperty(p.docs, id, {

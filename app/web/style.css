@@ -177,3 +177,23 @@ dialog{scrollbar-gutter:stable}
 .wide .heading{margin-bottom:13px}
 @media(max-width:1060px){.tabs{gap:14px}.tabs button{font-size:13px}.switcher button{padding:5px 12px}.story span{max-width:25vw}#groups .person[data-group=pool] .status{display:none}.tools{gap:4px}}
 @media(max-height:700px){.switcher{margin-top:13px}.wide{padding:16px 22px}.wide .heading{margin:0 0 10px}.wide .pair select{padding:5px 8px}#packet{height:144px}.wide .actions{margin-top:10px}.wide textarea{max-height:37vh}}
+
+/* Keep row selection and list actions separate for mouse, touch and keyboard. */
+.roster-row{position:relative}
+.roster-row .person{padding-inline:10px;gap:9px}
+.roster-row .desc{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:baseline;column-gap:6px}
+.roster-row .desc strong{grid-column:1/-1;padding-right:27px}
+.roster-row .desc small:last-child{grid-column:1/-1}
+.roster-row .status{max-width:6.5em;overflow:hidden;text-overflow:ellipsis}
+.roster-more{position:absolute;top:4px;right:4px;width:30px;height:28px;border-radius:7px;color:#627773}
+.roster-more svg{fill:currentColor;stroke:none}
+.roster-more:hover,.roster-more[aria-expanded=true]{background:#0e67551a;color:var(--pine)}
+.roster-menu{position:fixed;z-index:40;min-width:154px;border:1px solid #d9e2d9;border-radius:12px;background:var(--paper);padding:5px;box-shadow:0 8px 28px #15372e24,0 2px 4px #15372e09}
+.roster-menu button{width:100%;padding:10px 12px;display:flex;justify-content:flex-start;gap:10px;font-size:14px;border-radius:7px}
+.roster-menu button:hover,.roster-menu button:focus-visible{background:var(--mint);outline:none}
+.roster-menu button:first-child svg,.starred svg{color:#ac6b22}
+.starred svg{fill:#e4ad51}
+.group.starred{color:#895c27}
+.hero-mark{display:inline-flex;vertical-align:middle;margin-left:9px;font:500 12px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;letter-spacing:normal;color:var(--muted);white-space:nowrap}
+.hero-mark:not(.starred){padding:2px 7px;background:var(--side);border-radius:5px}
+@media(max-width:1060px){.roster-row .person{padding-inline:8px;gap:7px}.roster-row .desc{column-gap:4px}}
