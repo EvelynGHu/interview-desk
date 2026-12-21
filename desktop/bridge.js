@@ -69,11 +69,12 @@
       openLink(req.url);
     } else {
       const writing = req.op !== 'state' && req.op !== 'plan' &&
-        !(req.op === 'appearance' && req.action === 'load');
+        !(['appearance','stickyLayout'].includes(req.op) && req.action === 'load');
       if (writing) writes++;
       try {
         if (!session) session = signIn().catch(err => { session = null; throw err; });
-        return await post(req.op==='connect'?'/connect':'/api', await session, req);
+        const deep = req.deep || ['applyResearch','researchHistory','saveResearchHistory'].includes(req.op);
+        return await post(req.op==='connect'?'/connect':deep?'/research':'/api', await session, req);
       } finally {
         if (writing) writes--;
       }

@@ -13,6 +13,9 @@
   <link rel="stylesheet" href="conversation.css">
   <script src="envelope.js" defer></script>
   <script src="connect.js" defer></script>
+  <script src="research.js" defer></script>
+  <link rel="stylesheet" href="sticky.css">
+  <script src="sticky.js" defer></script>
   <script src="conversation.js" defer></script>
   <link rel="stylesheet" href="appearance.css">
   <script src="appearance.js" defer></script>
@@ -24,7 +27,7 @@
   <main>
     <aside id="names"></aside>
     <section id="work"><div class="empty">正在读取本机的采访记录…</div></section>
-    <aside id="context"></aside>
+    <div id="right-pane"><div id="sticky-host"></div><aside id="context"></aside></div>
   </main>
   <dialog id="modal" aria-labelledby="dialog-title"></dialog>
   <div id="toast" role="status" aria-live="polite"></div>

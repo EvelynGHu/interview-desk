@@ -6,7 +6,7 @@
   let conflict = false, choiceToken = '', note = '', expires = 0, clock, watch;
 
   const panel = () => $('#phone-panel');
-  const unsafe = () => !data || busy || inFlight || pendingAI || editingBio || isDirty() || !!$('#format-editor');
+  const unsafe = () => window.deskSticky?.dirty() || !data || busy || inFlight || pendingAI || editingBio || isDirty() || !!$('#format-editor');
   const snapshot = () => ({ data, project: data?.project, who, tab, category, search, bioMode });
   const safeToAdopt = s => !unsafe() && !modal.open && !conflict && !active &&
     !document.activeElement?.matches('textarea,input,select,[contenteditable]') &&
@@ -47,7 +47,7 @@
     if (button) {
       const hint = disabled ? '手机同步未启用' : conflict ? '两端都改了相同内容，请选择保留的版本' : problemText ? '同步未完成，点击重试' :
         needsRead ? '手机有更新，等待刷新' : devices ? '已配对 ' + devices + ' 台设备' : '配对 iPhone';
-      button.title = hint;
+      button.title = '手机访问 · ' + hint;
       button.setAttribute('aria-label', '手机访问，' + hint);
       button.classList.toggle('phone-attention', conflict || !!problemText || needsRead);
     }
@@ -209,7 +209,7 @@
   }
 
   window.mountPhone = () => {
-    const tools = $('#top .tools');
+    const tools = $('#desk-options');
     if (!tools) return;
     if (!$('#phone-access')) {
       const el = document.createElement('button');
@@ -217,7 +217,7 @@
       el.type = 'button';
       el.className = 'btn';
       el.innerHTML = `<svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true">
-        <rect x="5" y="2" width="14" height="20" rx="3"/><path d="M10.5 18.5h3"/></svg>手机访问`;
+        <rect x="5" y="2" width="14" height="20" rx="3"/><path d="M10.5 18.5h3"/></svg>`;
       el.onclick = openPanel;
       tools.prepend(el);
     }

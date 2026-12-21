@@ -249,7 +249,10 @@
     const before=original.project,after=data.projects.find(p=>p.project===req.project);
     if(!after)throw Error('原选题已不在名单中。请先复制填写的内容，再刷新。');
     // The latest model still validates uniqueness for a new contact.
-    if(req.op==='add'||(req.op==='brief'&&before.card===after.card))return;
+    if((req.op==='add'&&!req.cat)||(req.op==='brief'&&before.card===after.card))return;
+    // Never silently replay a category change or a sticky note over newer data.
+    if(req.op==='categories'||req.op==='sticky'||(req.op==='add'&&req.cat))
+      throw Error('选题已有更新。请先保留填写的内容，刷新后核对分类或便利贴。');
     if(!['record','undoPhase','write'].includes(req.op))throw Error('已有更新，请保留内容后刷新。');
     const changed=changedPeople(before,after,req);
     if(!changed.length)return;
@@ -285,5 +288,8 @@
     try{await api({op:'logout'})}catch(e){if(e.code!=='auth')throw e}
     await store('delete');key=null;location.replace('/');
   };
-  window.addEventListener('pageshow',event=>{if(event.persisted)location.reload()});
+  window.addEventListener('pageshow',event=>{
+    // A restored Safari tab can still contain text being edited in the library.
+    if(event.persisted&&!window.deskFormat?.dirty())location.reload();
+  });
 })();

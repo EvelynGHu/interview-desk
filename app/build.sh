@@ -51,7 +51,7 @@ target="$stage/Contents"
 mkdir -p "$temp/Desk.iconset" "$target/MacOS" "$target/Resources/web" "$target/Resources/scripts"
 compile "$src/icon.swift" -o "$temp/icon"
 "$temp/icon" "$temp/Desk.iconset"
-compile "$src/main.swift" "$root/app/Connect.swift" -o "$target/MacOS/InterviewDesk"
+compile "$src/main.swift" "$src/ResearchBrowser.swift" "$root/app/Connect.swift" -o "$target/MacOS/InterviewDesk"
 phone="$root/mobile/mac"
 mkdir -p "$target/Helpers" "$target/Resources/phone"
 compile "$phone/Seal.swift" -o "$target/Helpers/DeskSeal"
@@ -78,8 +78,8 @@ cat > "$target/Info.plist" <<'PLIST'
   <key>CFBundleDisplayName</key><string>采访台</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-  <key>CFBundleVersion</key><string>9</string>
-  <key>CFBundleShortVersionString</key><string>1.7.0</string>
+  <key>CFBundleVersion</key><string>10</string>
+  <key>CFBundleShortVersionString</key><string>1.8.0</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSLocalNetworkUsageDescription</key><string>开启同一 Wi-Fi 扫码时，允许配对的手机连接这台电脑。</string>
   <key>NSHighResolutionCapable</key><true/>
@@ -92,7 +92,7 @@ codesign --force --sign - --timestamp=none "$stage"
 codesign --verify --deep --strict --verbose=2 "$stage"
 
 if [[ "${1:-}" == "--selftest" ]]; then
-    compile -DBRIDGE_TEST "$src/main.swift" "$root/app/Connect.swift" -o "$temp/BridgeTest"
+    compile -DBRIDGE_TEST "$src/main.swift" "$src/ResearchBrowser.swift" "$root/app/Connect.swift" -o "$temp/BridgeTest"
     test_root="$temp/Test Data/采访工作"
     INTERVIEW_DESK_ROOT="$test_root" "$temp/BridgeTest" "$stage" "$test_root"
 fi

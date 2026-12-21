@@ -28,11 +28,18 @@ struct AppearanceStore {
         return true
     }
 
-    private static func valid(_ value: Payload) -> Bool {
+    private static func valid(_ value: Payload, layout: Bool) -> Bool {
         func number(_ key: String, in range: ClosedRange<Int>) -> Bool {
             guard let n = value[key] as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(),
                   let integer = n as? Int else { return false }
             return range.contains(integer)
+        }
+        if layout {
+            return value.count == 4 && number("x", in: 0...100000) && number("y", in: 0...100000)
+                && ["floating", "folded"].allSatisfy { key in
+                    guard let flag = value[key] as? NSNumber else { return false }
+                    return CFGetTypeID(flag) == CFBooleanGetTypeID()
+                }
         }
         guard value.count == 5, let theme = value["theme"] as? String,
               ["pine", "ocean", "sand", "plum"].contains(theme),
@@ -44,8 +51,9 @@ struct AppearanceStore {
 
     func call(_ payload: Payload) -> Payload {
         let fm = FileManager.default
-        let file = folder.appendingPathComponent("appearance.json")
-        let invalid = failure("外观设置无效，请重新选择配色或背景图。")
+        let layout = payload["op"] as? String == "stickyLayout"
+        let file = folder.appendingPathComponent(layout ? "sticky-layout.json" : "appearance.json")
+        let invalid = failure(layout ? "请检查便利贴位置。" : "外观设置无效，请重新选择配色或背景图。")
         do {
             guard file.resolvingSymlinksInPath().path == file.path else {
                 return failure("请检查本机外观设置目录，不能使用符号链接。")
@@ -61,10 +69,10 @@ struct AppearanceStore {
             case "load":
                 guard exists else { return ["ok": true, "value": NSNull()] }
                 guard let value = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? Payload,
-                      Self.valid(value) else { return invalid }
+                      Self.valid(value, layout: layout) else { return invalid }
                 return ["ok": true, "value": value]
             case "save":
-                guard let value = payload["value"] as? Payload, Self.valid(value) else { return invalid }
+                guard let value = payload["value"] as? Payload, Self.valid(value, layout: layout) else { return invalid }
                 let data = try JSONSerialization.data(withJSONObject: value, options: [.withoutEscapingSlashes])
                 try fm.createDirectory(at: folder, withIntermediateDirectories: true,
                                        attributes: [.posixPermissions: 0o700])
@@ -82,18 +90,18 @@ struct AppearanceStore {
     }
 
     @MainActor
-    static func chooseImage(in window: NSWindow, completion: @escaping @MainActor ([URL]?) -> Void) {
+    static func chooseImage(in window: NSWindow, multiple: Bool, completion: @escaping @MainActor ([URL]?) -> Void) {
         let panel = NSOpenPanel()
-        panel.title = "选择背景图片"
+        panel.title = multiple ? "选择研究截图" : "选择背景图片"
         var imageTypes: [UTType] = [.jpeg, .png, .heic, .heif, .webP]
         if let avif = UTType(filenameExtension: "avif", conformingTo: .image) { imageTypes.append(avif) }
-        panel.allowedContentTypes = imageTypes
+        panel.allowedContentTypes = multiple ? [.jpeg, .png, .webP] : imageTypes
         panel.canChooseDirectories = false
         panel.canChooseFiles = true
-        panel.allowsMultipleSelection = false
+        panel.allowsMultipleSelection = multiple
         panel.beginSheetModal(for: window) { response in
             guard response == .OK, let url = panel.url, url.isFileURL else { completion(nil); return }
-            completion([url])
+            completion(multiple ? panel.urls.filter { $0.isFileURL } : [url])
         }
     }
 
@@ -111,6 +119,11 @@ struct AppearanceStore {
         var value: Payload = ["theme": "pine", "font": "default", "shade": 78, "blur": 2, "image": image]
         func save(_ v: Payload) -> Bool { store.call(["action": "save", "value": v])["ok"] as? Bool == true }
         precondition(save(value))
+        let position: Payload = ["floating": true, "folded": false, "x": 30, "y": 80]
+        precondition(store.call(["op": "stickyLayout", "action": "save", "value": position])["ok"] as? Bool == true)
+        let layout = store.call(["op": "stickyLayout", "action": "load"])
+        precondition((layout["value"] as? Payload)?["x"] as? Int == 30)
+        precondition(store.call(["op": "stickyLayout", "action": "save", "value": value])["ok"] as? Bool == false)
         for (key, invalid) in ["theme": "missing", "blur": true, "shade": 54, "image": "https://example.org"] as Payload {
             var bad = value
             bad[key] = invalid

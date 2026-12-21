@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""One previewed prompt in, one draft out. No interview workspace access or writes."""
+"""One previewed request in, draft suggestions out. No access to interview files."""
+import base64
+import binascii
 import json
 import os
 from pathlib import Path
@@ -10,6 +12,16 @@ import sys
 import tempfile
 
 TIMEOUT = 165
+DEEP_TIMEOUT = 540
+MAX_IMAGES = 6
+MAX_IMAGE_BYTES = 800 * 1024
+REPORT_FIELDS = ("answer", "research", "channel", "invite", "outline", "private")
+REPORT_SCHEMA = {
+    "type": "object",
+    "properties": {key: {"type": "string"} for key in REPORT_FIELDS},
+    "required": list(REPORT_FIELDS),
+    "additionalProperties": False,
+}
 _running = None
 _cancelled = False
 BIN_DIRS = (Path("/opt/homebrew/bin"), Path("/usr/local/bin"), Path.home() / ".local/bin")
@@ -107,7 +119,49 @@ def cancel(signum, frame):
         kill_group(_running)
 
 
-def command(provider, search, work, env):
+def decode_images(images):
+    """Only accept inline screenshots. Never follow a caller-supplied path or URL."""
+    if not isinstance(images, list) or len(images) > MAX_IMAGES:
+        raise Notice("一次最多可以附上 6 张截图。")
+    result = []
+    for encoded in images:
+        invalid = "请重新选择有效的 JPEG 截图，每张不能超过 800 KB。"
+        if not isinstance(encoded, str) or len(encoded) > 4 * ((MAX_IMAGE_BYTES + 2) // 3):
+            raise Notice(invalid)
+        try:
+            raw = base64.b64decode(encoded, validate=True)
+        except (ValueError, binascii.Error):
+            raise Notice(invalid) from None
+        if (len(raw) > MAX_IMAGE_BYTES or not raw.startswith(b"\xff\xd8\xff")
+                or not raw.endswith(b"\xff\xd9")):
+            raise Notice(invalid)
+        result.append(raw)
+    return result
+
+
+def research_args(help_text, work, images):
+    """Materialize only approved attachments in the request's private directory."""
+    options = set(help_text.split())
+    if "--output-schema" not in options:
+        raise Notice("本机 Codex 还不支持分栏研究报告，请更新后重试，或切回快速问答。")
+    if images and "--image" not in options:
+        raise Notice("本机 Codex 还不支持读图，请更新后重试，或移除截图后再研究。")
+    args = []
+    if "--config" in options:
+        args.extend(["-c", 'model_reasoning_effort="high"'])
+    # All paths are generated here. The image data never appears in argv.
+    with tempfile.NamedTemporaryFile(dir=work, suffix=".json", delete=False) as schema:
+        schema.write(json.dumps(REPORT_SCHEMA).encode("utf-8"))
+        args.extend(["--output-schema", schema.name])
+    for raw in images:
+        fail_if_cancelled()
+        with tempfile.NamedTemporaryFile(dir=work, suffix=".jpg", delete=False) as image:
+            image.write(raw)
+            args.extend(["--image", image.name])
+    return args
+
+
+def command(provider, search, work, env, *, deep=False, images=()):
     if provider == "codex":
         # stdin, never shell arguments, carries the actual prompt.
         program = executable(provider)
@@ -121,12 +175,15 @@ def command(provider, search, work, env):
                 if flag in features:
                     args.extend(["--disable", flag])
         for feature in ("shell_tool", "unified_exec", "apps", "plugins", "hooks",
-                        "browser_use", "view_image", "image_generation",
+                        "computer_use", "browser_use", "browser_use_external", "in_app_browser",
+                        "in_app_local_automation", "view_image", "image_generation",
                         "skill_mcp_dependency_install", "external_agent_memory_import"):
             if feature in features:
                 args.extend(["--disable", feature])
         if "skip_host_skill_discovery" in features and "--enable" in help_text:
             args.extend(["--enable", "skip_host_skill_discovery"])
+        if deep:
+            args.extend(research_args(help_text, work, images))
         mode = 'web_search="live"' if search else 'web_search="disabled"'
         return args + ["-c", mode, "-c", "mcp_servers={}", "--json", "-"]
     if provider == "claude":
@@ -204,17 +261,23 @@ def parse_result(provider, out, err, code):
 def ask(req):
     global _running
     if (not isinstance(req, dict) or req.get("op") != "ask"
-            or set(req) - {"op", "provider", "prompt", "search"}):
+            or set(req) - {"op", "provider", "prompt", "search", "deep", "images"}):
         raise Notice("无法识别这个请求，请重新选择任务。")
     provider = req.get("provider")
     prompt = req.get("prompt")
     search = req.get("search", False)
+    deep = req.get("deep", False)
+    if not isinstance(deep, bool) or ("images" in req and not deep):
+        raise Notice("请在深度研究中添加截图。")
+    if deep and (provider != "codex" or search is not True):
+        raise Notice("深度研究需要选择 Codex 并允许检索公开网页。")
     if not isinstance(search, bool):
         raise Notice("请确认是否需要查询公开资料。")
     if not isinstance(prompt, str) or not prompt.strip() or "\x00" in prompt:
         raise Notice("请先填入要交给助手的文字。")
     if len(prompt) > 100000:
         raise Notice("本次材料过长，请缩短到十万字以内。")
+    images = decode_images(req.get("images", []))
     fail_if_cancelled()
     with tempfile.TemporaryDirectory(prefix="interview-ask-") as work:
         # A Homebrew or npm command may invoke Node through /usr/bin/env.
@@ -223,7 +286,7 @@ def ask(req):
         if os.name == "nt":
             env.update({k: os.environ[k] for k in ("USERPROFILE", "SystemRoot", "APPDATA",
                         "LOCALAPPDATA", "TEMP", "TMP", "PATH") if k in os.environ})
-        argv = command(provider, search, work, env)
+        argv = command(provider, search, work, env, deep=deep, images=images)
         env["PATH"] += os.pathsep + str(Path(argv[0]).parent)
         fail_if_cancelled()
         proc = subprocess.Popen(argv, cwd=work, env=env, start_new_session=True,
@@ -232,7 +295,8 @@ def ask(req):
         completed_io = False
         try:
             fail_if_cancelled()
-            out, err = proc.communicate(input=prompt.encode("utf-8"), timeout=TIMEOUT)
+            out, err = proc.communicate(input=prompt.encode("utf-8"),
+                                        timeout=DEEP_TIMEOUT if deep else TIMEOUT)
             completed_io = True
         except subprocess.TimeoutExpired:
             raise Notice("请求等待时间过长，已停止。可以缩短材料后再试，原稿没有改动。")
@@ -249,12 +313,56 @@ def ask(req):
                         err.decode("utf-8", "replace"), proc.returncode)
 
 
+def report(body):
+    """Keep a readable response on schema mismatch. Never guess which drafts to fill."""
+    duplicate = False
+
+    def object_fields(pairs):
+        nonlocal duplicate
+        fields = dict(pairs)
+        if len(fields) != len(pairs):
+            duplicate = True
+        return fields
+
+    def valid(text):
+        if not isinstance(text, str) or "\x00" in text:
+            return False
+        try:
+            text.encode("utf-8")
+        except UnicodeEncodeError:
+            return False
+        return True
+
+    error = "没有收到有效的研究报告，请重新研究。原稿没有改动。"
+    if not valid(body) or not body.strip():
+        raise Notice(error)
+    try:
+        result = json.loads(body, object_pairs_hook=object_fields)
+    except (ValueError, RecursionError):
+        result = body
+    if isinstance(result, str):
+        result = {"answer": result}
+    answer = result.get("answer") if isinstance(result, dict) else None
+    if not valid(answer) or not answer.strip():
+        raise Notice(error)
+    reply = {"ok": True, "body": answer.strip()}
+    if (not duplicate and result.keys() == REPORT_SCHEMA["properties"].keys()
+            and all(valid(result[key]) and len(result[key]) <= 70000 for key in REPORT_FIELDS[1:])):
+        reply["sections"] = {key: result[key].strip() for key in REPORT_FIELDS[1:]}
+    return reply
+
+
+def response(req):
+    body = ask(req)
+    return report(body) if req.get("deep") else {"ok": True, "body": body}
+
+
 def main():
     signal.signal(signal.SIGTERM, cancel)
     signal.signal(signal.SIGINT, cancel)
     try:
         request = json.load(sys.stdin)
-        answer = {"ok": True, "body": ask(request)}
+        answer = response(request)
     except Notice as exc:
         answer = {"ok": False, "error": str(exc)}
     except Exception:

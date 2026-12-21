@@ -14,6 +14,68 @@ import demo
 
 
 class Library(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("node"), "Requires Node for the desktop writer")
+    def test_rebase_checks_formats_and_sources_on_equal_text(self):
+        script = r"""
+const assert=require('node:assert/strict');
+const ui={setAttribute(){},remove(){}};
+const ctx={
+  document:{querySelector:()=>ui,addEventListener(){},createElement:()=>ui,body:{append(){}}},
+  window:{addEventListener(){},webkit:{messageHandlers:{desk:{postMessage}}}}
+};
+require('node:vm').runInNewContext(require('node:fs').readFileSync('app/web/app.js','utf8'),ctx);
+const state=(rev,drafts)=>({ok:true,project:'演练',rev,people:[{id:'p',name:'甲',drafts}]});
+const drafts={private:'补充',origins_private:'m'};
+const base=state('1',drafts);
+const edit={op:'write',id:'p',tab:'private',body:'补充',origins:'m',
+  formats:'{"mine":[[0,1,4]]}',expectedFormats:''};
+const writes=[];
+let latest=state('2',drafts);
+async function postMessage(req){
+  if(req.op==='state')return latest;
+  if(req.rev==='1')return {ok:false,error:'已有更新。'};
+  writes.push(req);
+  return {ok:true};
+}
+(async()=>{
+  // A different contact changed. The format change must still reach the store.
+  await ctx.saveWithRevision(edit,base);
+  assert.equal(writes.length,1);
+  assert.equal(writes[0].rev,'2');
+  assert.equal(writes[0].formats,edit.formats);
+  for(const changed of [{origins_private:'a'},{formats_private:'{"mine":[[0,1,1]]}'}]){
+    latest=state('3',{...drafts,...changed});
+    await assert.rejects(ctx.saveWithRevision(edit,base),/来源或标注/);
+  }
+  latest=state('4',{...drafts,private:'另一台设备的修改'});
+  await assert.rejects(ctx.saveWithRevision(edit,base),/同一份文字/);
+  assert.equal(writes.length,1);
+})().catch(e=>{console.error(e);process.exitCode=1});
+"""
+        subprocess.run(["node", "-e", script], cwd=ROOT, check=True, timeout=15)
+
+    @unittest.skipUnless(shutil.which("node"), "Requires Node for the mobile bridge")
+    def test_restored_phone_tab_keeps_pending_library_edits(self):
+        script = r"""
+const assert=require('node:assert/strict');
+let dirty=true,reloads=0;
+const events={};
+const ctx={
+  window:{addEventListener:(name,fn)=>{events[name]=fn},deskFormat:{dirty:()=>dirty}},
+  document:{querySelector:()=>({append(){}}),createElement:()=>({})},
+  location:{hash:'',reload:()=>reloads++},navigator:{},TextEncoder
+};
+require('node:vm').runInNewContext(require('node:fs').readFileSync('mobile/ui/bridge.js','utf8'),ctx);
+events.pageshow({persisted:true});
+assert.equal(reloads,0);
+dirty=false;
+events.pageshow({persisted:false});
+assert.equal(reloads,0);
+events.pageshow({persisted:true});
+assert.equal(reloads,1);
+"""
+        subprocess.run(["node", "-e", script], cwd=ROOT, check=True, timeout=15)
+
     def test_desktop_store(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

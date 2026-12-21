@@ -1,4 +1,5 @@
 """Synthetic CLI processes only. No user data or network needed."""
+import base64
 import json
 from pathlib import Path
 import shlex
@@ -9,12 +10,16 @@ import time
 import unittest
 
 HERE = Path(__file__).resolve().parents[1] / "skills/interview-desk/scripts"
+JPEG = base64.b64encode(b"\xff\xd8\xff\xe0" + b"mock screenshot" + b"\xff\xd9").decode()
 FAKE = r"""
 import json, os, sys, pathlib, time, subprocess
 prompt = sys.stdin.read()
 args = sys.argv[1:]
+root = pathlib.Path(__file__).parent
+deep = "--output-schema" in args
 assert prompt not in args
-assert os.listdir('.') == []
+if not deep:
+    assert os.listdir('.') == []
 assert 'HOME' in os.environ
 assert 'OPENAI_API_KEY' not in os.environ and 'ANTHROPIC_API_KEY' not in os.environ
 assert 'INTERVIEW_DESK_CODEX' not in os.environ and 'INTERVIEW_DESK_CLAUDE' not in os.environ
@@ -23,7 +28,9 @@ if args == ['exec','--help']:
     assert not prompt
     print('--ephemeral --sandbox --skip-git-repo-check --ignore-user-config --json --enable --disable')
     if not legacy:
-        print('--no-subagents')
+        print('--no-subagents --config --output-schema <FILE>')
+        if not (root / 'no-images').exists():
+            print('--image <FILE>...')
     sys.exit(0)
 if args == ['features','list']:
     assert not prompt
@@ -35,7 +42,26 @@ if args == ['features','list']:
     else:
         print('skip_host_skill_discovery under development false')
     print('plugins removed false')
+    for flag in ['browser_use', 'view_image', 'computer_use', 'apps', 'hooks']:
+        print(flag + ' stable true')
     sys.exit(0)
+fields = ['answer', 'research', 'channel', 'invite', 'outline', 'private']
+if deep:
+    assert 'model_reasoning_effort="high"' in args
+    assert all(x in args for x in ['browser_use','view_image','computer_use','apps','hooks'])
+    assert pathlib.Path.cwd().stat().st_mode & 0o077 == 0
+    schema = pathlib.Path(args[args.index('--output-schema')+1])
+    expected = dict(type='object',properties={x:{'type':'string'} for x in fields},
+                    required=fields,additionalProperties=False)
+    assert json.loads(schema.read_text()) == expected
+    images = [pathlib.Path(args[i+1]) for i,a in enumerate(args) if a == '--image']
+    for f in [schema]+images:
+        assert f.resolve().parent == pathlib.Path.cwd()
+        assert f.stat().st_mode & 0o077 == 0
+        assert str(f) not in prompt
+    assert len(os.listdir('.')) == 1 + len(images)
+    assert all(f.read_bytes().startswith(b'\xff\xd8\xff') for f in images)
+    (root / 'work').write_text(str(pathlib.Path.cwd()))
 if prompt == 'authentication':
     print('Not logged in. DO_NOT_ECHO',file=sys.stderr)
     sys.exit(1)
@@ -53,7 +79,7 @@ if args[0]=='exec':
     else:
         assert '--no-subagents' in args and 'skip_host_skill_discovery' in args
     assert 'mcp_servers={}' in args
-    assert ('web_search="live"' if prompt=='search' else 'web_search="disabled"') in args
+    assert ('web_search="live"' if deep or prompt=='search' else 'web_search="disabled"') in args
     assert args[-1]=='-'
     print(json.dumps({'type':'error','severity':'warning'}))
     print(json.dumps({'type':'item.completed','item':{'type':'error','severity':'warning'}}))
@@ -63,7 +89,17 @@ if args[0]=='exec':
     elif prompt=='empty':
         print(json.dumps({'type':'turn.completed'}))
     else:
-        print(json.dumps({'type':'item.completed','item':{'type':'agent_message','phase':'final_answer','text':prompt+' 已处理'}}))
+        text = prompt+' 已处理'
+        if deep and prompt != 'plain':
+            result = dict.fromkeys(fields, '')
+            result.update(answer='报告', research=f'附件 {len(images)} 张', outline='提纲', private='追问')
+            if prompt == 'wrong': result['research'] = []
+            if prompt == 'missing': del result['outline']
+            if prompt == 'extra': result['instructions'] = 'not a draft'
+            if prompt == 'blank': result['answer'] = '   '
+            text = json.dumps(result)
+            if prompt == 'duplicate': text = text[:-1] + ', "channel":"other"}'
+        print(json.dumps({'type':'item.completed','item':{'type':'agent_message','phase':'final_answer','text':text}}))
         if prompt!='partial':
             print(json.dumps({'type':'turn.completed'}))
 else:
@@ -93,7 +129,7 @@ class Smoke(unittest.TestCase):
     def cmd(self, timeout=4):
         code=("import assistant as a,sys,os; "
               "os.environ['INTERVIEW_DESK_CODEX']=os.environ['INTERVIEW_DESK_CLAUDE']=sys.argv[1];"
-              "a.TIMEOUT=float(sys.argv[2]);a.main()")
+              "a.TIMEOUT=a.DEEP_TIMEOUT=float(sys.argv[2]);a.main()")
         return [sys.executable, "-B", "-c", code, str(self.fake), str(timeout)]
 
     def call(self, prompt, provider='codex', search=False, timeout=4, **extra):
@@ -126,6 +162,43 @@ class Smoke(unittest.TestCase):
         self.assertTrue(self.call("compatibility")["ok"])
         (self.root / "incompatible").touch()
         self.assertIn("隔离", self.call("not submitted")["error"])
+
+    def test_research_report(self):
+        req = dict(deep=True, search=True)
+        sections = dict(research="附件 6 张", channel="", invite="", outline="提纲", private="追问")
+        self.assertEqual(self.call("读图", images=[JPEG]*6, **req),
+                         dict(ok=True,body="报告",sections=sections))
+        self.assertFalse(Path((self.root / "work").read_text()).exists())
+        for prompt in ("missing", "wrong", "extra", "duplicate"):
+            self.assertEqual(self.call(prompt, **req), dict(ok=True,body="报告"))
+        self.assertEqual(self.call("plain", **req), dict(ok=True,body="plain 已处理"))
+        for prompt in ("blank", "empty", "partial", "failed"):
+            self.assertFalse(self.call(prompt, **req)["ok"])
+
+    def test_research_limits_and_capabilities(self):
+        for req in (dict(deep=True), dict(deep=True, search=True, provider="claude"),
+                    dict(deep=1, search=True), dict(images=[JPEG])):
+            self.assertFalse(self.call("reject", **req)["ok"])
+        req = dict(deep=True, search=True)
+        too_large = b"\xff\xd8\xff" + b"x"*(800*1024-4) + b"\xff\xd9"
+        for images in (None, [False], "/tmp/secret", ["https://example.org"], [JPEG]*7,
+                       ["data:image/jpeg;base64,"+JPEG], ["AA=="], ["\u4e2d"],
+                       [base64.b64encode(too_large).decode()]):
+            self.assertFalse(self.call("reject", images=images, **req)["ok"])
+        (self.root / "no-images").touch()
+        self.assertIn("读图", self.call("reject", images=[JPEG], **req)["error"])
+        self.assertFalse((self.root / "work").exists())
+        self.assertEqual(self.call("文字", **req)["sections"]["research"], "附件 0 张")
+        (self.root / "older").touch()
+        self.assertIn("分栏", self.call("reject", **req)["error"])
+
+    def test_research_cleans_up_after_failure(self):
+        for prompt in ("authentication", "timeout"):
+            marker = self.root / "work"
+            self.assertFalse(self.call(prompt, deep=True, search=True, images=[JPEG], timeout=1.5)["ok"])
+            self.assertFalse(Path(marker.read_text()).exists())
+            marker.unlink()
+        self.assert_child_stopped()
 
     def test_invalid_override_stays_local(self):
         # An unusable override must not fall back to an installed client.

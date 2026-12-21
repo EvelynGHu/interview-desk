@@ -12,8 +12,8 @@
     ['整理新资料','请整理下面的补充资料，标明出处、与选题的关系和仍需核实的部分。\n\n']
   ];
   let running=null;
-  window.conversationRunning = () => !!running;
-  window.conversationDirty = () => [...sessions.values()].some(s => s.draft.trim());
+  window.conversationRunning = () => !!running||window.deskResearch.running();
+  window.conversationDirty = () => window.deskResearch.dirty()||[...sessions.values()].some(s => s.draft.trim());
 
   function packet(s,p) {
     const recent = s.history ? s.turns.slice(-4).map(t=>({
@@ -116,6 +116,7 @@
     $('#chat-provider').disabled=active;
     $('#chat-clear').disabled=active||!(s.turns.length||s.draft);
     $('#chat-preview').disabled=active;
+    $('#deep-mode').disabled=active;
     log.querySelectorAll('[data-question],[data-append]').forEach(el=>{if(active)el.disabled=true});
     disclosure(s,p);
     if(showLast) {
@@ -125,7 +126,7 @@
   }
 
   async function ask(s,p) {
-    if(running||pendingAI) throw Error('请先等当前请求完成，或先停止它。');
+    if(window.conversationRunning()||pendingAI) throw Error('请先等当前请求完成，或先停止它。');
     if(!s.draft.trim()) throw Error('请先输入问题或需要整理的材料。');
     const job=running={session:s}, rev=data.rev, project=data.project;
     const question=s.draft.trim(),provider=s.provider;
@@ -150,8 +151,19 @@
     }
   }
 
+  function enterDeep(s,p) {
+    if(running?.session===s)return;
+    if(window.deskResearch.transfer(p,s.draft))s.draft='';
+    s.deep=true;
+    page(s,p);signal();
+  }
+
   function page(s,p) {
-    $('#draft').innerHTML=`<div class="chat-head"><small>对话仅保留在当前窗口</small><button id="chat-clear" type="button">清空对话</button></div>
+    if(s.deep){
+      window.deskResearch.show(p,()=>{s.deep=false;page(s,p);signal()});
+      return;
+    }
+    $('#draft').innerHTML=`<div class="chat-head">${window.deskResearch.modes(false)}<small>仅本窗口</small><button id="chat-clear" type="button">清空对话</button></div>
       <div id="chat-log" role="log" aria-label="与助手的对话"></div>`;
     $('#bar').innerHTML=`<section id="chat-compose">
       <p id="chat-error" role="alert"></p>
@@ -190,6 +202,7 @@
       if(!button||button.dataset.url||button.disabled)return;
       e.stopPropagation();
       if(busy||modal.open||!inView(s))return;
+      if(button.id==='deep-mode'){enterDeep(s,p);return}
       if(button.id==='chat-submit'){
         ask(s,p).catch(err=>{$('#chat-error').textContent=err.message});
       } else if(button.id==='chat-stop'&&running?.session===s){
@@ -227,9 +240,16 @@
     }
     if(tab==='chat'){page(s,p);return}
     $('#context .action').insertAdjacentHTML('afterend',`<section class="chat-mini">
-      <h3>${ic('spark')}追问 AI</h3>
+      <h3>${ic('spark')}追问 AI <button type="button" id="research-now">深度研究 ${ic('arrow',13)}</button></h3>
       <div><input id="chat-short" aria-label="打开追问 AI" autocomplete="off" placeholder="${running?.session===s?'正在整理回答…':s.turns.length?'继续上次对话…':'和选题有什么关联？'}">${ic('arrow',15)}</div>
     </section>`);
+    const shortcut=$('#research-now');
+    shortcut.disabled=running?.session===s;
+    shortcut.onclick=e=>{
+      e.stopPropagation();if(busy||modal.open||running?.session===s)return;
+      if(window.deskResearch.transfer(p,s.draft))s.draft='';
+      s.deep=true;$('.tabs [data-tab=chat]').click();
+    };
     const mini=$('#chat-short');
     if(s.draft)mini.placeholder='继续编辑问题…';
     mini.oninput=()=>{s.draft=mini.value;signal()};

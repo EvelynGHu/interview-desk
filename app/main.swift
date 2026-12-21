@@ -123,7 +123,7 @@ struct DeskRunner {
         let deadline = DispatchWorkItem { [weak child] in
             if let child, child.isRunning { child.terminate() }
         }
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + (phone ? 52 : (task == nil ? 30 : 177)), execute: deadline)
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + (phone ? 52 : (task == nil ? 30 : 570)), execute: deadline)
         defer {
             deadline.cancel()
             try? source.fileHandleForWriting.close()
@@ -161,6 +161,8 @@ final class DeskBridge: NSObject, WKScriptMessageHandlerWithReply, WKNavigationD
     private let runner: DeskRunner
     private(set) var hasUnsavedChanges = false
     private var activeCall: ActiveCall?
+    private var reader: ResearchBrowser?
+    func cancelBrowser() { reader?.cancelReading() }
     func cancelAsk() { activeCall?.cancel() }
     private let queue = DispatchQueue(label: "com.interviewdesk.operations", qos: .userInitiated)
     private let connection = ConnectSession()
@@ -186,7 +188,7 @@ final class DeskBridge: NSObject, WKScriptMessageHandlerWithReply, WKNavigationD
             replyHandler(failure("无法识别采访台的请求。"), nil)
             return
         }
-        if op == "appearance" {
+        if op == "appearance" || op == "stickyLayout" {
             queue.async { [appearance] in
                 let result = appearance.call(payload)
                 DispatchQueue.main.async { replyHandler(result, nil) }
@@ -208,6 +210,24 @@ final class DeskBridge: NSObject, WKScriptMessageHandlerWithReply, WKNavigationD
             let outcome: Payload = board.setString(text, forType: .string)
                 ? ["ok": true] : failure("无法写入剪贴板，请手动复制。")
             replyHandler(outcome, nil)
+            return
+        }
+        if op == "browse" {
+            guard let raw = payload["url"] as? String, raw.utf8.count <= 8192,
+                  let link = URL(string: raw), ResearchBrowser.allowed(link) else {
+                replyHandler(failure("请填写公开网站的完整 HTTPS 链接。"), nil)
+                return
+            }
+            guard let window = message.webView?.window, reader == nil, window.attachedSheet == nil else {
+                replyHandler(failure("请先关闭已打开的面板，再浏览资料。"), nil)
+                return
+            }
+            let session = ResearchBrowser()
+            reader = session
+            session.present(link, in: window) { [weak self] pages in
+                self?.reader = nil
+                replyHandler(["ok": true, "pages": pages] as Payload, nil)
+            }
             return
         }
         if op == "open" {
@@ -290,6 +310,7 @@ final class DeskBridge: NSObject, WKScriptMessageHandlerWithReply, WKNavigationD
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         cancelAsk()
+        cancelBrowser()
         hasUnsavedChanges = false
         webView.reload()
     }
@@ -298,7 +319,7 @@ final class DeskBridge: NSObject, WKScriptMessageHandlerWithReply, WKNavigationD
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor ([URL]?) -> Void) {
         guard let window = webView.window, frame.isMainFrame, trusted(webView.url),
               !parameters.allowsDirectories else { completionHandler(nil); return }
-        AppearanceStore.chooseImage(in: window, completion: completionHandler)
+        AppearanceStore.chooseImage(in: window, multiple: parameters.allowsMultipleSelection, completion: completionHandler)
     }
 
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
@@ -381,7 +402,10 @@ final class DeskApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         web.loadFileURL(entry, allowingReadAccessTo: entry.deletingLastPathComponent())
     }
 
-    func applicationWillTerminate(_ notification: Notification) { bridge?.cancelAsk() }
+    func applicationWillTerminate(_ notification: Notification) {
+        bridge?.cancelAsk()
+        bridge?.cancelBrowser()
+    }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
@@ -433,6 +457,12 @@ final class DeskApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
 signal(SIGPIPE, SIG_IGN)
 #if BRIDGE_TEST
+precondition(ResearchBrowser.source(URL(string: "https://news.example.org/articles/1?token=test#access")) ==
+             "https://news.example.org/articles/1")
+for blockedURL in ["file:///tmp", "http://news.example.org/", "https://user@news.example.org/",
+                   "https://127.0.0.1/", "https://0x7f.1/", "https://[::1]/", "https://desk.local/"] {
+    precondition(!ResearchBrowser.allowed(URL(string: blockedURL)))
+}
 // The self-test must never select the live data directory.
 guard CommandLine.arguments.count == 3,
       let bundle = Bundle(url: URL(fileURLWithPath: CommandLine.arguments[1])),

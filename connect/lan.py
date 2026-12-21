@@ -26,7 +26,7 @@ PRIVATE = tuple(map(IPv4Network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16
 QR_SECONDS = 5 * 60
 SESSION_SECONDS = 4 * 60 * 60
 MAX_BODY = 2 * 1024 * 1024
-OPS = ("state", "add", "record", "write", "undoPhase")
+OPS = ("state", "add", "record", "write", "undoPhase", "categories", "sticky")
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
        "connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
 

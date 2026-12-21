@@ -4,7 +4,7 @@
   const call=(action,fields={})=>request({op:'connect',action,...fields});
   const panel=()=>$('#connect-panel');
   const button=(act,label,cls='lite')=>`<button type="button" data-link="${act}" class="${cls}">${label}</button>`;
-  const unsafe=()=>!data||busy||inFlight||pendingAI||editingBio||isDirty()||!!$('#format-editor');
+  const unsafe=()=>window.deskSticky?.dirty()||!data||busy||inFlight||pendingAI||editingBio||isDirty()||!!$('#format-editor');
   let active=false,session=null,last='',issue='',lan=false,watch,section='drive',refreshNeeded=false;
   const msg=(el,text)=>{if(el)el.textContent=text};
   const age=seconds=>seconds>60?Math.ceil(seconds/60)+' 分钟':seconds+' 秒';
@@ -13,7 +13,7 @@
     if(!el)return;
     el.classList.toggle('connected',!!session||lan);
     el.classList.toggle('attention',!!issue||refreshNeeded);
-    el.title=issue||(refreshNeeded?'请刷新查看新记录':[session?'网盘已解锁':'',lan?'同一 Wi-Fi 已开启':''].filter(Boolean).join(' · ')||'我的网盘和同一 Wi-Fi');
+    el.title='设备同步 · '+(issue||(refreshNeeded?'请刷新查看新记录':[session?'网盘已解锁':'',lan?'同一 Wi-Fi 已开启':''].filter(Boolean).join(' · ')||'我的网盘和同一 Wi-Fi'));
   }
   let refreshing=false;
   async function refresh(){
@@ -208,11 +208,12 @@
     operate(root,section);
   }
   window.mountConnect=()=>{
-    const target=$('#top .tools');
+    const target=$('#sync-tools');
     if(!target||$('#connect-access'))return;
     const btn=document.createElement('button');
     btn.className='btn';btn.id='connect-access';btn.type='button';
-    btn.innerHTML='<svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18a5 5 0 0 1-.5-10A7 7 0 0 1 19 10a4 4 0 0 1 0 8h-2M12 21V11m-4 4 4-4 4 4"/></svg>设备同步';
+    btn.setAttribute('aria-label','设备同步');
+    btn.innerHTML='<svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18a5 5 0 0 1-.5-10A7 7 0 0 1 19 10a4 4 0 0 1 0 8h-2M12 21V11m-4 4 4-4 4 4"/></svg><span>设备同步</span>';
     btn.onclick=open;
     target.prepend(btn);status();
   };

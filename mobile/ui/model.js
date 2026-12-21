@@ -14,7 +14,8 @@
   const fields = new Set("id name event role via thread ref action when next note".split(" "));
   const tabs = new Set(["invite", "outline", "private", "research", "channel", "interview", "roster"]);
   const material = new Set(["interview", "research", "channel", "private"]);
-  const edits = new Set(["new", "add", "record", "write", "brief", "undoPhase"]);
+  const edits = new Set(["new", "add", "record", "write", "brief", "undoPhase", "categories", "sticky"]);
+  const categoryKey = "__desk_categories__", stickyKey = "__desk_sticky__";
   const stale = "已有更新。请先保留手上的文字，再刷新查看新版。";
   const badData = "请检查进度或工作稿的文件格式";
   const own = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
@@ -185,9 +186,10 @@
     if (r.outline === "已发") return stage(8, "wait", "已发访纲", "等对方反馈提纲，未确认前保留时间空档。", "outline");
     if (r.invite === "已请代转") return stage(8, "wait", "等代转", "先等代转结果，暂缓其他渠道的邀约。", "private");
     if (r.invite === "已发") return stage(8, "wait", "等回复", r.follow ? "已跟进过，等待对方回复。" : "查看原会话是否有回信，避免重复邀约。", "private");
-    if (r.role.includes("同行") || r.role.includes("代转人") || r.drafts.cat === "同行转介")
+    const group = categoryRole(r);
+    if (r.role.includes("同行") || r.role.includes("代转人") || group === "ref")
       return stage(9, "ref", "同行线索", "先核对是否还需要转介，避免重复联系。", "private");
-    if (r.drafts.cat && !r.invite) return stage(10, "pool", "可采访", "先核对资料和联系渠道，再决定是否约访。", "research");
+    if (group === "pool" && !r.invite && !r.drafts.invite) return stage(10, "pool", "可采访", "先核对资料和联系渠道，再决定是否约访。", "research");
     if (r.invite.startsWith("已")) return stage(5, "todo", "已联系", "核对上次沟通，确认是否已发过邀约。");
     if (r.invite === "草稿" || r.drafts.invite) return stage(6, "todo", "待约访", "确认联系渠道和称谓，再用最新邀约联系。");
     return stage(7, "todo", "候选", "核实身份和直联渠道，准备一段有针对性的邀约。");
@@ -249,7 +251,71 @@
     commit(p, rows, item);
   }
 
+  // Legacy imports used their category as a workflow hint. Preserve that
+  // hint independently of the editable label, without adding progress events.
+  function categoryRole(r) {
+    return r.drafts.categoryRole || (r.drafts.cat === "同行转介" ? "ref" : r.drafts.cat ? "pool" : "todo");
+  }
+
+  function categoryList(p) {
+    let names;
+    try { names = JSON.parse(p.docs[categoryKey]?.names ?? "[]"); }
+    catch { throw Error("请核对分类列表。"); }
+    requireThat(Array.isArray(names) && names.every(n => typeof n === "string"), "请核对分类列表。");
+    return [...new Set(names.concat(Object.values(p.docs).map(doc => doc.cat)).filter(Boolean))];
+  }
+
+  function categoryName(raw, allowEmpty=false) {
+    requireThat(typeof raw === "string" && !/[\u0000-\u001f\u007f\u0085\u2028\u2029]/.test(raw),
+      "分类名称不能包含换行或控制字符。");
+    const name = strip(raw);
+    requireThat((name || allowEmpty) && Array.from(name).length <= 36, "分类名称请填写 1 至 36 个字。");
+    return name;
+  }
+
+  function changeCategories(p, rows, req, newRow=null) {
+    const action = req.action;
+    requireThat(!rows.has(categoryKey) && ["add", "rename", "delete", "assign"].includes(action), "请核对分类操作。");
+    const names = categoryList(p);
+    const index = name => names.findIndex(c => fold(c) === fold(name));
+    const name = action === "delete" ? "" : categoryName(req.name, action === "assign");
+    function assign(row, next) {
+      const fields = {...row.drafts, categoryRole: categoryRole(row)};
+      if (next) fields.cat = next;
+      else delete fields.cat;
+      Object.defineProperty(p.docs, row.id, {
+        value: fields, enumerable: true, writable: true, configurable: true,
+      });
+    }
+    if (action === "assign") {
+      const row = newRow || rows.get(text(req, "id", 120, true));
+      requireThat(row, "请核对受访者。");
+      const existing = index(name);
+      if (name && existing < 0) names.push(name);
+      assign(row, existing < 0 ? name : names[existing]);
+    } else if (action === "add") {
+      requireThat(index(name) < 0, "已有同名分类。");
+      names.push(name);
+    } else {
+      const old = req.old, pos = names.indexOf(old);
+      requireThat(pos !== -1, "原分类已变化，请先刷新。");
+      if (action === "rename") {
+        requireThat(index(name) < 0 || index(name) === pos, "已有同名分类。");
+        names[pos] = name;
+      } else names.splice(pos, 1);
+      for (const row of rows.values()) if (row.drafts.cat === old)
+        assign(row, name);
+    }
+    p.docs[categoryKey] = {...p.docs[categoryKey], names: JSON.stringify(names)};
+  }
+
   function edit(p, rows, op, req) {
+    if (op === "categories") changeCategories(p, rows, req);
+    if (op === "sticky") {
+      requireThat(!rows.has(stickyKey) && own(req, "body"), "请核对便利贴内容。");
+      text(req, "body", 20000);
+      p.docs[stickyKey] = {...p.docs[stickyKey], body:req.body};
+    }
     if (op === "undoPhase") {
       const id = text(req, "id", 120, true);
       const r = rows.get(id);
@@ -278,6 +344,8 @@
         const val = text(req, k, 500);
         if (val) item[k] = val;
       }
+      const cat = own(req, "cat") && req.cat !== "" ? categoryName(req.cat) : "";
+      if (cat) changeCategories(p, rows, {action:"assign", name:cat}, {id,drafts:{}});
       commit(p, rows, item);
       return id;
     }
@@ -368,7 +436,7 @@
     const projects = Array.from(byName.keys()).sort(compareNames);
     const name = text(req, "project", 100) || (op === "new" ? "" : projects[0] || "");
     if (!name && !editing)
-      return {ok: true, projects, project: "", title: "", links: [], people: [], card: "", rev, added: "", suggestions: []};
+      return {ok: true, projects, project: "", title: "", links: [], people: [], card: "", rev, added: "", suggestions: [], categories: [], sticky: ""};
     requireThat(name && !/^[.]|[\x00-\x1f:\\/]/.test(name), "请用不带路径符号的选题短名");
     let p = byName.get(name);
     if (op === "new") {
@@ -397,6 +465,7 @@
           ({id, name, label, task, time, next: group === "closed" ? "" : next, group, tab}))};
     }
     const links = cardLinks(card);
-    return {ok: true, projects, project: name, rev, people, card, title, links, added, suggestions: []};
+    return {ok: true, projects, project: name, rev, people, card, title, links, added, suggestions: [],
+      categories: categoryList(p), sticky: p.docs[stickyKey]?.body || ""};
   };
 })();

@@ -61,4 +61,5 @@ sync.lock
 
 # Local drive envelopes and merge state
 *.idesk
+.research-history/
 .desk-connect-*/

@@ -27,7 +27,9 @@ from harness import run
 from service import Service
 from ai import Assistant
 
-OPERATIONS = ("state", "plan", "new", "add", "brief", "write", "record", "archive", "undoPhase")
+OPERATIONS = ("state", "plan", "new", "add", "brief", "write", "record", "archive", "undoPhase", "categories", "sticky")
+RESEARCH_OPS = ("applyResearch", "researchHistory", "saveResearchHistory")
+MAX_RESEARCH = 8 * 1024 * 1024
 MAX_BODY = 2 * 1024 * 1024
 MAX_SYNC = 48 * 1024 * 1024
 MAX_IMAGE = 1_200_000
@@ -78,11 +80,21 @@ def checked_appearance(value):
     return value
 
 
+def checked_layout(value):
+    if (not isinstance(value, dict) or set(value) != {"floating", "folded", "x", "y"}
+            or not all(type(value[k]) is bool for k in ("floating", "folded"))
+            or not all(type(value[k]) is int and 0 <= value[k] <= 100000 for k in ("x", "y"))):
+        raise ValueError("请检查便利贴位置。")
+    return value
+
+
 def appearance(root, request):
     # The browser origin changes on every launch. Keep one local preference file
     # outside the project tree, even when INTERVIEW_DESK_ROOT points to a drive.
     folder = app_support() / "Browser"
-    path = folder / "appearance.json"
+    layout = request.get("op") == "stickyLayout"
+    check = checked_layout if layout else checked_appearance
+    path = folder / ("sticky-layout.json" if layout else "appearance.json")
     if (not folder.is_absolute() or str(folder).startswith(("//", "\\\\"))
             or folder.parent.is_symlink() or folder.is_symlink() or path.is_symlink()
             or folder.resolve().is_relative_to(root.resolve())
@@ -94,12 +106,12 @@ def appearance(root, request):
         if path.exists():
             if path.stat().st_size > MAX_BODY:
                 raise ValueError("外观设置文件过大，请恢复默认外观。")
-            value = checked_appearance(json.loads(path.read_text(encoding="utf-8")))
+            value = check(json.loads(path.read_text(encoding="utf-8")))
         return {"ok": True, "value": value}
     if action == "reset":
         path.unlink(missing_ok=True)
     elif action == "save":
-        value = checked_appearance(request.get("value"))
+        value = check(request.get("value"))
         folder.mkdir(mode=0o700, parents=True, exist_ok=True)
         temp = tempfile.NamedTemporaryFile(dir=folder, delete=False, mode="w", encoding="utf-8")
         try:
@@ -123,7 +135,7 @@ def assets():
     return {
         "/": ("text/html", page),
         **{"/" + name: ("text/css" if name.endswith(".css") else "text/javascript", (web / name).read_bytes())
-           for name in ("conversation.js", "conversation.css", "connect.js", "connect.css", "envelope.js")},
+           for name in ("sticky.js", "sticky.css", "research.js", "conversation.js", "conversation.css", "connect.js", "connect.css", "envelope.js")},
         "/style.css": ("text/css", css),
         "/bridge.js": ("text/javascript", (HERE / "bridge.js").read_bytes()),
         "/format.js": ("text/javascript", (REPO / "mobile/ui/format.js").read_bytes()),
@@ -238,13 +250,13 @@ class Handler(BaseHTTPRequestHandler):
         self.respond(200, *asset)
 
     def do_POST(self):
-        if not self.local(True) or self.path not in ("/session", "/api", "/connect"):
+        if not self.local(True) or self.path not in ("/session", "/api", "/connect", "/research"):
             return self.error(403, "请求来源不正确。")
         kind = self.header("Content-Type") or ""
         size = self.header("Content-Length") or ""
         if (not re.fullmatch(r"application/json(?:;\s*charset=utf-8)?", kind, re.I)
                 or "Transfer-Encoding" in self.headers or "Content-Encoding" in self.headers
-                or not re.fullmatch(r"[0-9]{1,8}", size) or not 0 < int(size) <= (MAX_SYNC if self.path == "/connect" else MAX_BODY)):
+                or not re.fullmatch(r"[0-9]{1,8}", size) or not 0 < int(size) <= (MAX_SYNC if self.path == "/connect" else MAX_RESEARCH if self.path == "/research" else MAX_BODY)):
             return self.error(400, "请检查请求格式和文字长度。")
         auth = self.header("Authorization") or ""
         opening = self.path == "/session"
@@ -267,6 +279,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, {"ok": True, "session": self.server.session})
         try:
             op = payload.get("op")
+            if self.path == "/research" and op not in RESEARCH_OPS and not (op == "ask" and payload.get("deep") is True):
+                return self.error(403, "请从受访者页面开始研究。")
             if self.path == "/connect":
                 if op != "connect":
                     return self.error(403, "请检查连接方式。")
@@ -281,7 +295,7 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError("选取窗口不可用，请复制网盘文件夹的完整路径并粘贴到输入框。") from None
                     return self.reply(200, {"ok": True, "folder": selected})
                 return self.reply(200, self.server.service.run(payload))
-            if op == "appearance":
+            if op in ("appearance", "stickyLayout"):
                 with self.server.lock:
                     result = appearance(self.server.root, payload)
                 return self.reply(200, result)
@@ -289,7 +303,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, self.server.assistant.ask(payload))
             if op == "cancelAsk":
                 return self.reply(200, self.server.assistant.cancel())
-            if op not in OPERATIONS:
+            if op not in OPERATIONS and op not in RESEARCH_OPS:
                 return self.error(403, "未开放此操作。")
             project = payload.get("project", "")
             if not isinstance(project, str):

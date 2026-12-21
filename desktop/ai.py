@@ -21,7 +21,7 @@ class Assistant:
             assistant._cancelled = False
             self.active = True
         try:
-            return {"ok": True, "body": assistant.ask(req)}
+            return assistant.response(req)
         except assistant.Notice as exc:
             raise ValueError(str(exc)) from None
         except Exception:

@@ -1,12 +1,195 @@
 'use strict';
 let bioMode='research';
 const sectionNames={research:'公开资料',channel:'联系渠道',interview:'我的采访'};
+const NO_CAT='\nuncategorized', CREATE_CAT='\nnew';
+const getCats=()=>data.categories||[...new Set(data.people.map(p=>p.drafts.cat).filter(Boolean))];
+function categoryLabel(name){
+  if(!name)return '全部分类';
+  return (name===NO_CAT?'未分类':name)+' · '+data.people.filter(p=>(p.drafts.cat||NO_CAT)===name).length;
+}
 function facets(){
-  const cats=[...new Set(data.people.map(p=>p.drafts.cat).filter(Boolean))];
-  if(!cats.length){category='';return}
-  if(!cats.includes(category))category='';
-  $('#facets').innerHTML=`<select aria-label="按分类筛选" id="filter">${opts(['',...cats],category,{'':'全部分类',...Object.fromEntries(cats.map(k=>[k,k+' · '+data.people.filter(p=>p.drafts.cat===k).length]))})}</select>`;
-  $('#filter').onchange=e=>{category=e.target.value;list()};
+  if(!data.project){category='';return}
+  if(category!==NO_CAT&&!getCats().includes(category))category='';
+  const text=esc(categoryLabel(category)),scope=category===NO_CAT?'未分类':category;
+  $('#search').placeholder=scope?'在「'+scope+'」中搜索':'搜人名、团队或渠道';
+  $('#facets').innerHTML=`<button id="filter" type="button" data-do="categories" class="${scope?'filtered':''}"
+    title="按分类筛选 · ${text}" aria-haspopup="dialog" aria-expanded="false" aria-label="按分类筛选，${text}">${ic('chevrons',15)}</button>`;
+}
+
+// Use the existing modal for focus confinement and to pause background refresh
+// while editing, but position the list beside the filter, like a native picker.
+function openCategoryList(){
+  const categories=['',...getCats(),NO_CAT];
+  let press,choice,editing=null,saving=false;
+  const stopPress=()=>clearTimeout(press);
+  const cancelTimers=()=>{stopPress();clearTimeout(choice)};
+  modalSubmit=null;
+  modal.className='category-menu';
+  modal.dataset.change='0';
+  modal.innerHTML=`<form><div id="dialog-title">受访者分类</div><div id="cat-items"></div><div id="cat-add"></div>
+    <div id="error" class="error" role="alert"></div></form>`;
+  const form=modal.querySelector('form'),items=$('#cat-items'),add=$('#cat-add');
+  const buttons=()=>[...items.querySelectorAll('[data-pick]')];
+  function rows(){
+    editing=null;
+    modal.dataset.change='0';signal();
+    $('#error').textContent='';
+    items.innerHTML=categories.map((name,i)=>{
+      const custom=!!name&&name!==NO_CAT,active=name===category;
+      return `<div class="cat-item"><button type="button" data-pick="${i}" aria-pressed="${active}"
+        ${custom?'aria-keyshortcuts="F2" title="'+esc(name)+' · 双击或长按改名"':''}>
+        ${active?ic('check',15):'<i></i>'}<span>${esc(categoryLabel(name))}</span></button>
+        ${custom?`<button type="button" data-remove="${i}" aria-label="删除分类「${esc(name)}」" title="删除分类">${ic('close',14)}</button>`:''}</div>`;
+    }).join('');
+    add.innerHTML=`<button type="button" data-create>${ic('plus',15)}新增分类</button>`;
+  }
+  function position(){
+    const r=$('#search').getBoundingClientRect();
+    const t=Math.min(r.bottom+4,Math.max(8,innerHeight-215));
+    modal.style.setProperty('--cat-width',Math.max(226,Math.round(r.width))+'px');
+    modal.style.setProperty('--cat-top',t+'px');
+    modal.style.setProperty('--cat-left',Math.max(8,Math.min(r.left,innerWidth-modal.offsetWidth-8))+'px');
+  }
+  function edit(index){
+    if(editing!==null||saving)return;
+    const old=categories[index];
+    if(index!==-1&&(!old||old===NO_CAT))return;
+    cancelTimers();
+    editing=index;
+    const row=index===-1?add:buttons()[index].parentNode;
+    row.innerHTML=`<div class="cat-editor"><input aria-label="${old?'修改分类名称':'新分类名称'}" maxlength="36" required
+      autocomplete="off" placeholder="新分类名称" value="${esc(old||'')}">
+      <button type="submit" title="保存" aria-label="保存分类名称">${ic('check',16)}</button>
+      <button type="button" data-cancel aria-label="取消改名" title="取消">${ic('close',15)}</button></div>`;
+    const input=row.querySelector('input');
+    input.focus();input.select();
+    row.scrollIntoView({block:'nearest'});
+  }
+  function cancelEdit(){
+    const index=editing;
+    rows();
+    (index===-1?add.querySelector('button'):buttons()[index])?.focus();
+  }
+  function selectItem(i){
+    if(!modal.open||editing!==null||saving)return;
+    category=categories[i];
+    dismiss(true);facets();list();
+    $('#groups').scrollTop=0;
+    $('#filter').focus();
+  }
+  async function change(action,old,name){
+    if(saving)return;
+    cancelTimers();
+    if(action==='delete'){
+      const count=data.people.filter(p=>p.drafts.cat===old).length;
+      if(!confirm('删除分类「'+old+'」？'+(count?count+' 位受访者将移到「未分类」，资料和进度都会保留。':'')))return;
+    }
+    saving=true;
+    modal.dataset.change='1';signal();
+    const input=form.querySelector('input');
+    if(input)input.readOnly=true;
+    try{
+      const d=await write({op:'categories',action,old,name});
+      if(action!=='add'&&category===old)category=name;
+      dismiss(true);
+      adopt(d,who,tab);$('#filter').focus();
+      notify(action==='delete'?'已删除分类，受访者已保留':action==='add'?'已新增分类「'+name+'」':'已修改分类名称');
+    }catch(err){problem(err);if(input){input.readOnly=false;input.focus()}}
+    finally{saving=false}
+  }
+  form.onsubmit=e=>{
+    e.preventDefault();e.stopPropagation();
+    if(editing===null||saving)return;
+    const old=categories[editing]||'',name=form.querySelector('input').value.trim();
+    if(!name)return problem(Error('请输入分类名称。'));
+    if(name===old)return cancelEdit();
+    change(old?'rename':'add',old,name);
+  };
+  form.oninput=()=>{modal.dataset.change='1';signal()};
+  form.onclick=e=>{
+    e.stopPropagation();
+    const btn=e.target.closest('button');
+    if(!btn||saving)return;
+    cancelTimers();
+    if(btn.hasAttribute('data-cancel'))return cancelEdit();
+    if(editing!==null){if(btn.type!=='submit')form.querySelector('input')?.focus();return}
+    if(btn.hasAttribute('data-create'))return edit(-1);
+    if(btn.hasAttribute('data-remove'))return change('delete',categories[+btn.dataset.remove],'');
+    const i=+btn.dataset.pick;
+    if(e.detail>=2)return edit(i);
+    if(!e.detail||i===0||i===categories.length-1)return selectItem(i);
+    choice=setTimeout(()=>selectItem(i),350);
+  };
+  form.ondblclick=e=>{
+    const btn=e.target.closest('[data-pick]');
+    if(btn)edit(+btn.dataset.pick);
+  };
+  form.onpointerdown=e=>{
+    cancelTimers();
+    const btn=e.target.closest('[data-pick]');
+    if(!btn||editing!==null||e.button!==0||!e.isPrimary)return;
+    press=setTimeout(()=>edit(+btn.dataset.pick),500);
+  };
+  form.onpointerup=form.onpointercancel=form.onpointerleave=items.onscroll=stopPress;
+  form.oncontextmenu=e=>{if(e.target.closest('[data-pick]'))e.preventDefault()};
+  form.onkeydown=e=>{
+    if(e.isComposing||saving)return;
+    const btn=e.target.closest('[data-pick]');
+    if(editing!==null){
+      if(e.key==='Escape'){e.preventDefault();cancelEdit()}
+      return;
+    }
+    if(e.key==='F2'&&btn){e.preventDefault();edit(+btn.dataset.pick);return}
+    if(!['ArrowUp','ArrowDown','Home','End'].includes(e.key))return;
+    e.preventDefault();cancelTimers();
+    const all=[...buttons(),add.querySelector('button')],at=all.indexOf(e.target);
+    all[e.key==='Home'?0:e.key==='End'?all.length-1:(at+(e.key==='ArrowUp'?-1:1)+all.length)%all.length].focus();
+  };
+  const outside=e=>{if(e.target===modal&&!saving){cancelTimers();dismiss()}};
+  const onCancel=e=>{if(saving){e.preventDefault();e.stopImmediatePropagation()}};
+  modal.addEventListener('click',outside);
+  modal.addEventListener('cancel',onCancel,true);
+  window.addEventListener('resize',position);
+  modal.addEventListener('close',()=>{
+    cancelTimers();
+    $('#filter')?.setAttribute('aria-expanded','false');
+    window.removeEventListener('resize',position);
+    modal.removeEventListener('click',outside);
+    modal.removeEventListener('cancel',onCancel,true);
+  },{once:true});
+  rows();$('#filter').setAttribute('aria-expanded','true');modal.showModal();position();
+  items.querySelector('[aria-pressed=true]')?.focus();
+}
+function categoryField(initial){
+  return `<label>受访者分类<select id="person-cat" name="cat">${opts(['',...getCats(),CREATE_CAT],initial,{'':'未分类',[CREATE_CAT]:'＋ 新建分类'})}</select></label>
+    <div id="new-cat-box" hidden>${field('新分类名称','custom','例如，产品团队',false,36)}</div>`;
+}
+function setupCategory(){
+  const select=$('#person-cat'),box=$('#new-cat-box');
+  select.onchange=()=>{
+    const create=select.value===CREATE_CAT;
+    box.hidden=!create;
+    const input=box.querySelector('input');
+    input.required=create;
+    if(create)input.focus();
+  };
+}
+function chosenCategory(f){
+  if(f.cat!==CREATE_CAT)return f.cat;
+  if(!f.custom.trim())throw Error('请填写新分类名称。');
+  return f.custom.trim();
+}
+function assignCategory(id){
+  const p=data.people.find(row=>row.id===id);
+  if(!p)throw Error('未找到受访者，请刷新名单。');
+  popup('设置分类 · '+p.name,categoryField(p.drafts.cat||''),'保存分类',async f=>{
+    const name=chosenCategory(f);
+    if(name===(p.drafts.cat||''))return;
+    const d=await write({op:'categories',action:'assign',id,name});
+    if(category)category='';
+    adopt(d,who,tab);notify('已更新'+p.name+'的分类');
+  });
+  setupCategory();
 }
 function paragraphs(raw){
   if(!raw)return '';

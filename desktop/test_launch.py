@@ -109,6 +109,41 @@ class BrowserDesk(unittest.TestCase):
             mock.assert_called_once_with(req)
         self.assertFalse(self.root.exists())
 
+    def test_research_desktop_only(self):
+        self.post({"op": "researchHistory"}, 401, path="/research")
+        self.login()
+        self.assertEqual(self.send("GET", "/research.js")[0], 200)
+        self.post({"op": "open"}, 403, path="/research")
+        test = self.post(dict(op="new", project="试用", card="# 仅测试"))
+        state = self.post(dict(op="add", project="试用", rev=test["rev"], name="演示用户"))
+        key = dict(project="试用", id=state["added"])
+        def deep(op, **values):
+            return self.post(dict(op=op, **key, **values), path="/research")
+        question = {"op": "ask", "provider": "codex", "prompt": "测试", "deep": True,
+                    "search": True, "images": ["x" * 800000] * 3}
+        result = dict(ok=True, body="测试回答", sections={"research": "参考材料"})
+        with patch("assistant.response", return_value=result) as handler:
+            self.assertEqual(self.post(question, path="/research"), result)
+            handler.assert_called_once_with(question)
+        turns = [dict(question="测试", answer="测试回答", sections=result["sections"], saved=False)]
+        deep("saveResearchHistory", turns=turns)
+        self.assertEqual(deep("researchHistory")["turns"], turns)
+        self.assertFalse(self.post({"op": "state"})["people"][0]["drafts"])
+        saved = deep("applyResearch", rev=state["rev"], changes={"research": {"body":"参考材料","origins":"a"}})
+        self.assertEqual(saved["people"][0]["drafts"]["research"], "参考材料")
+
+    def test_note_layout_is_local(self):
+        self.login()
+        load = {"op": "stickyLayout", "action": "load"}
+        self.assertIsNone(self.post(load)["value"])
+        value = {"floating": True, "folded": False, "x": 38, "y": 60}
+        self.post(dict(load, action="save", value=value))
+        self.post(dict(load, action="save", value=dict(value, x=-2)), 400)
+        self.post(dict(load, action="save", value=dict(value, text="正文")), 400)
+        self.assertEqual(self.post(load)["value"], value)
+        self.assertIsNone(self.post(dict(load, op="appearance"))["value"])
+        self.assertFalse(self.root.exists())
+
     def test_appearance(self):
         load = {"op": "appearance", "action": "load"}
         self.post(load, 401)

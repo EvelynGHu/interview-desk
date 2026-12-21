@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -15,7 +16,10 @@ from desk import apply, save, check, SENT, STOP, PHASES
 BODY = ("invite", "outline", "private", "research", "channel", "interview", "roster")
 MATERIAL = ("private", "research", "channel", "interview")
 LOG, TEXT, CARD = "进度.json", "工作稿.json", "选题卡.md"
-EDIT = ("new", "add", "record", "write", "brief", "archive", "undoPhase")
+EDIT = ("new", "add", "record", "write", "brief", "archive", "undoPhase", "applyResearch", "categories", "sticky")
+RESEARCH_TABS = {"invite", "outline", "research", "channel", "private"}
+HISTORY = ("researchHistory", "saveResearchHistory")
+MAX_HISTORY_BYTES = 8 * 1024 * 1024
 BRIDGE_EVENTS = {"已加好友", "已联系", "收到回复", "索要访纲", "同意采访", "时间已约",
                  "另约时间", "备注", "暂停", "拒访", "已完成", "恢复", "已核未发", "代转结束"} | set(SENT) | PHASES
 
@@ -81,6 +85,65 @@ def read(folder):
     return log, docs, pieces[2], digest.hexdigest()
 
 
+# Project metadata uses the same string fields and revision as the synchronized drafts.
+# No synthetic contact or progress event is created.
+CATEGORIES = "__desk_categories__"
+STICKY = "__desk_sticky__"
+
+
+def categories(docs):
+    raw = json.loads(docs.get(CATEGORIES, {}).get("names", "[]"))
+    require(isinstance(raw, list) and all(isinstance(v, str) for v in raw), "请核对分类列表。")
+    return list(dict.fromkeys(v for v in raw + [d.get("cat") for d in docs.values()] if v))
+
+
+def original_role(draft):
+    # Older releases used the imported category to distinguish candidate groups.
+    if "categoryRole" in draft:
+        return draft["categoryRole"]
+    if draft.get("cat") == "同行转介":
+        return "ref"
+    return "pool" if draft.get("cat") else "todo"
+
+
+def edit_category(docs, rows, action, name="", old="", who=""):
+    require(CATEGORIES not in rows, "请核对分类存储位置。")
+    require(action in ("add", "rename", "delete", "assign"), "未知分类操作。")
+    require(isinstance(name, str) and not re.search(r"[\x00-\x1f\x7f]", name), "分类名称不能包含换行或控制字符。")
+    name = name.strip()
+    require(len(name) <= 36 and (name or action in ("delete", "assign")), "请填写 1 到 36 字的分类名。")
+    names = categories(docs)
+    match = next((v for v in names if v.casefold() == name.casefold()), None)
+    if action == "assign":
+        require(who in rows, "请核对受访者。")
+        affected = [who]
+        if match:
+            name = match
+        elif name:
+            names.append(name)
+    else:
+        require(not match or action == "delete" or (action == "rename" and match == old), "这个分类已经存在。")
+        affected = []
+        if action == "add":
+            names.append(name)
+        else:
+            require(isinstance(old, str) and old in names, "分类已变化，请刷新后重试。")
+            affected = [i for i in rows if docs.get(i, {}).get("cat") == old]
+            if action == "delete":
+                names.remove(old)
+                name = ""
+            else:
+                names[names.index(old)] = name
+    for key in affected:
+        draft = docs.setdefault(key, {})
+        draft["categoryRole"] = original_role(draft)
+        if name:
+            draft["cat"] = name
+        else:
+            draft.pop("cat", None)
+    docs.setdefault(CATEGORIES, {})["names"] = json.dumps(names, ensure_ascii=False, separators=(",", ":"))
+
+
 def agenda(r):
     """Choose a suggested next action from confirmed events, never initiate contact."""
     def stage(priority, group, label, task, tab="invite"):
@@ -113,9 +176,9 @@ def agenda(r):
         return stage(8, "wait", "等代转", "先等代转结果，暂缓其他渠道的邀约。", "private")
     if r["invite"] == "已发":
         return stage(8, "wait", "等回复", "已跟进过，等待对方回复。" if r["follow"] else "查看原会话是否有回信，避免重复邀约。", "private")
-    if "同行" in r["role"] or "代转人" in r["role"] or r["drafts"].get("cat")=="同行转介":
+    if "同行" in r["role"] or "代转人" in r["role"] or original_role(r["drafts"]) == "ref":
         return stage(9, "ref", "同行线索", "先核对是否还需要转介，避免重复联系。", "private")
-    if r["drafts"].get("cat") and not r["invite"]:
+    if original_role(r["drafts"]) == "pool" and not r["invite"] and not r["drafts"].get("invite"):
         return stage(10, "pool", "可采访", "先核对资料和联系渠道，再决定是否约访。", "research")
     if r["invite"].startswith("已"):
         return stage(5, "todo", "已联系", "核对上次沟通，确认是否已发过邀约。")
@@ -205,10 +268,129 @@ def pending_drafts(folder, rows):
     return sorted(results, key=lambda r:r["created"], reverse=True)
 
 
+def update_draft(record, tab, req):
+    """Validate and stage one field. The caller decides when to commit the document."""
+    draft = text(req, "body", 300000 if tab == "interview" else 70000)
+    if tab == "roster":
+        require(req.get("body") in ("starred", "deferred", ""), "请核对名单标记")
+    only = req.get("formatOnly", False)
+    require(isinstance(only, bool), "请核对文字格式操作。")
+    require(only or draft or req.get("clear") is True, "清空稿件需再次确认")
+    if only:
+        require("body" in req and req["body"] == record.get(tab), "资料正文已有变化，请刷新后重新标记。")
+    value = req["body"] if draft or only else ""
+    key = "formats_" + tab
+    if only or "formats" in req or "expectedFormats" in req:
+        require(tab in MATERIAL, "只能为内部资料设置文字格式。")
+        require(isinstance(req.get("expectedFormats"), str)
+                and req["expectedFormats"] == record.get(key, ""),
+                "文字格式已有变化，请刷新后重新标记。")
+        check_formats(req.get("formats"), value)
+        if req["formats"]:
+            record[key] = req["formats"]
+        else:
+            record.pop(key, None)
+    elif tab in MATERIAL and value != record.get(tab):
+        record.pop(key, None)
+    if not only and tab in MATERIAL:
+        field = "origins_" + tab
+        if "origins" in req and value:
+            tags = req["origins"]
+            count = value.replace("\r\n", "\n").replace("\r", "\n").count("\n") + 1
+            require(isinstance(tags, str) and len(tags) == count and re.fullmatch("[mau]+", tags),
+                    "资料来源与正文不匹配，请刷新重试")
+            record[field] = tags
+        elif value != record.get(tab):
+            record.pop(field, None)
+    if not only:
+        record[tab] = value
+    return draft
+
+
+def apply_research(folder, docs, row, changes):
+    """Only the five previewed text fields can change, all in a single atomic save."""
+    require(isinstance(changes, dict) and changes and changes.keys() <= RESEARCH_TABS,
+            "请选择要同步的研究结果。")
+    if changes.keys() & {"invite", "outline"}:
+        require(not row["stop"], "已停止联系，只能补充内部材料")
+        require(not row["pending"], "发送结果待核，请先核实原稿。")
+    record = row["drafts"].copy()
+    for tab, patch in changes.items():
+        require(isinstance(patch, dict) and "body" in patch, "请核对研究结果的正文。")
+        fields = {"body"}
+        if tab in MATERIAL:
+            fields.update(("origins", "formats", "expectedFormats"))
+            require("origins" in patch, "请保留资料来源。")
+            require(not record.get("formats_" + tab) or "expectedFormats" in patch,
+                    "资料已有文字标注，请刷新后重新预览。")
+        require(patch.keys() <= fields, "研究结果包含不支持的字段。")
+        update_draft(record, tab, patch)
+    # Both desktop and phone show the presence of draft text separately from
+    # actual progress. Do not synthesize a meeting, message or timeline event.
+    docs[row["id"]] = record
+    save(folder / TEXT, docs)
+
+
+def history_turns(turns):
+    """Persist only the text used to render research results, never the request packet."""
+    error = "深度研究记录格式不正确。"
+    require(isinstance(turns, list), error)
+    turns = turns[-30:]
+    for turn in turns:
+        require(isinstance(turn, dict) and set(turn) == {"question", "answer", "sections", "saved"}
+                and isinstance(turn["saved"], bool), error)
+        sections = turn["sections"]
+        require(isinstance(sections, dict) and sections.keys() <= RESEARCH_TABS, error)
+        text(turn, "question", 30000, True)
+        text(turn, "answer", 150000, True)
+        for key in sections:
+            text(sections, key, 70000)
+        for value in (turn["question"], turn["answer"], *sections.values()):
+            require(not re.search(r"data:image/[^,\s]{1,120};base64,", value, re.I), "研究记录仅保存文字。")
+    return turns
+
+
+def research_history(folder, row, req):
+    # This directory is excluded from the project revision and from the three
+    # files collected by snapshot sync. Never interpret a contact ID as a path.
+    directory = folder / ".research-history"
+    identity = json.dumps([row["id"], row["name"]]).encode()
+    path = directory / (hashlib.sha256(identity).hexdigest() + ".json")
+    for entry in (directory, path):
+        try:
+            info = entry.lstat()
+        except FileNotFoundError:
+            continue
+        regular = stat.S_ISDIR(info.st_mode) if entry == directory else (
+            stat.S_ISREG(info.st_mode) and info.st_nlink == 1)
+        link = getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+        require(regular and not link, "请核对本机研究记录的存放位置。")
+    if req["op"].strip() == "researchHistory":
+        if not path.exists():
+            return dict(ok=True, turns=[])
+        require(path.stat().st_size <= MAX_HISTORY_BYTES, "研究记录过大，请检查本机文件。")
+        return dict(ok=True, turns=history_turns(json.loads(path.read_text(encoding="utf-8"))))
+    turns = history_turns(req.get("turns"))
+    if not turns:
+        path.unlink(missing_ok=True)
+    else:
+        require(len(json.dumps(turns, ensure_ascii=False, indent=2).encode()) < MAX_HISTORY_BYTES,
+                "研究记录过大，请减少保留的轮数。")
+        directory.mkdir(mode=0o700, exist_ok=True)
+        # Keep local history out of version control even with a custom project root.
+        try:
+            with (directory / ".gitignore").open("x", encoding="utf-8") as f:
+                f.write("*\n")
+        except FileExistsError:
+            pass
+        save(path, turns)
+    return dict(ok=True)
+
+
 def run(root, req):
     require(isinstance(req,dict), "请输入一项操作")
     op = text(req, "op") or "plan"
-    require(op in EDIT + ("state", "plan"), "不支持此操作，采访台不代发消息")
+    require(op in EDIT + HISTORY + ("state", "plan"), "不支持此操作，采访台不代发消息")
     root = root.expanduser().resolve()
     if op == "new":
         root.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -216,7 +398,7 @@ def run(root, req):
                       and not p.name.startswith(".") and ((p / LOG).is_file() or (p / CARD).is_file())) if root.is_dir() else []
     name = text(req,"project",100) or (projects[0] if projects and op != "new" else "")
     if not name and op in ("plan","state"):
-        return dict(ok=True,projects=projects,project="",people=[],rev="",card="",links=[])
+        return dict(ok=True,projects=projects,project="",people=[],rev="",card="",links=[],categories=[],sticky="")
     folder = child(root, name)
     if op == "new":
         card = text(req,"card",50000) or "# " + name
@@ -225,9 +407,15 @@ def run(root, req):
         (folder/CARD).write_text(card + "\n", encoding="utf-8")
         projects.append(name)
     require(folder.is_dir() and name in projects, "没有找到该选题，请刷新列表")
-    with project_lock(folder, write=op in EDIT):
+    with project_lock(folder, write=op in EDIT or op == "saveResearchHistory"):
         log, docs, card, revision = read(folder)
         rows = build(log, docs)
+        if op in HISTORY or op == "applyResearch":
+            who = text(req, "id", required=True)
+            require(req.get("project") == name and who in rows and req.get("id") == who,
+                    "请核对研究记录的选题和受访者。")
+            if op in HISTORY:
+                return research_history(folder, rows[who], req)
         if op in EDIT and op != "new":
             require(req.get("project") == name and revision == req.get("rev"), "已有更新。请先保留手上的文字，再刷新查看新版。")
             if op == "add":
@@ -238,7 +426,23 @@ def run(root, req):
                 for k in ("role", "via", "note"):
                     if text(req,k,500):
                         item[k] = req[k].strip()
+                cat = req.get("cat", "")
+                if cat != "":
+                    require(isinstance(cat, str) and cat.strip(), "分类名称不能为空白。")
+                    edit_category(docs, {who: item}, "assign", cat, who=who)
                 commit(folder, log, rows, item)
+                if cat:
+                    save(folder / TEXT, docs)
+            elif op == "categories":
+                action = text(req, "action", required=True)
+                require(action != "assign" or "name" in req, "请选择分类或取消分类。")
+                edit_category(docs, rows, action, req.get("name", ""), req.get("old", ""), text(req, "id"))
+                save(folder / TEXT, docs)
+            elif op == "sticky":
+                require(STICKY not in rows, "请核对便利贴存储位置。")
+                require(isinstance(req.get("body"), str) and len(req["body"]) <= 20000, "便利贴最多可写两万字。")
+                docs.setdefault(STICKY, {})["body"] = req["body"]
+                save(folder / TEXT, docs)
             elif op == "record":
                 add_event(folder,log,rows,req)
             elif op == "undoPhase":
@@ -254,45 +458,13 @@ def run(root, req):
                 item.pop("next", None)
                 build(log, docs)
                 save(folder / LOG, log)
+            elif op == "applyResearch":
+                apply_research(folder, docs, rows[who], req.get("changes"))
             elif op == "write":
                 who, tab = text(req,"id"), text(req,"tab")
                 require(who in rows and tab in BODY, "请核对受访者和稿件类别")
                 require(tab not in ("invite", "outline") or not rows[who]["stop"], "已停止联系，只能补充内部材料")
-                draft = text(req, "body", 300000 if tab == "interview" else 70000)
-                if tab == "roster":
-                    require(req.get("body") in ("starred", "deferred", ""), "请核对名单标记")
-                only = req.get("formatOnly", False)
-                require(isinstance(only, bool), "请核对文字格式操作。")
-                require(only or draft or req.get("clear") is True, "清空稿件需再次确认")
-                record = docs.setdefault(who, {})
-                if only:
-                    require("body" in req and req["body"] == record.get(tab), "资料正文已有变化，请刷新后重新标记。")
-                value = req["body"] if draft or only else ""
-                key = "formats_" + tab
-                if only or "formats" in req or "expectedFormats" in req:
-                    require(tab in MATERIAL, "只能为内部资料设置文字格式。")
-                    require(isinstance(req.get("expectedFormats"), str)
-                            and req["expectedFormats"] == record.get(key, ""),
-                            "文字格式已有变化，请刷新后重新标记。")
-                    check_formats(req.get("formats"), value)
-                    if req["formats"]:
-                        record[key] = req["formats"]
-                    else:
-                        record.pop(key, None)
-                elif tab in MATERIAL and value != record.get(tab):
-                    record.pop(key, None)
-                if not only and tab in MATERIAL:
-                    field = "origins_" + tab
-                    if "origins" in req and value:
-                        tags = req["origins"]
-                        count = value.replace("\r\n", "\n").replace("\r", "\n").count("\n") + 1
-                        require(isinstance(tags, str) and len(tags) == count and re.fullmatch("[mau]+", tags),
-                                "资料来源与正文不匹配，请刷新重试")
-                        record[field] = tags
-                    elif value != record.get(tab):
-                        record.pop(field, None)
-                if not only:
-                    record[tab] = value
+                draft = update_draft(docs.setdefault(who, {}), tab, req)
                 save(folder/TEXT,docs)
                 event = {"invite":"邀约草拟","outline":"访纲草拟"}.get(tab)
                 if draft and event and not any(x["event"] == event for x in rows[who]["history"]):
@@ -320,6 +492,7 @@ def run(root, req):
             return dict(ok=True,project=name,rev=revision,title=title_of(card,name),people=people)
         links = [{"label":n,"url":url} for n,url in re.findall(r"\[([^\]\n]+)\]\((https://[^\s\)]+)\)",card)]
         return dict(ok=True, projects=projects,project=name,rev=revision,people=people,card=card,
+                    categories=categories(docs),sticky=docs.get(STICKY,{}).get("body",""),
                     title=title_of(card,name),links=links,added=who if op=="add" else "",suggestions=pending_drafts(folder, rows))
 
 

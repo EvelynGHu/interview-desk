@@ -1,4 +1,4 @@
-/* Formatting never changes the source text. All offsets count UTF-16 code units. */
+/* Native editing and plain text storage. All offsets count UTF-16 code units. */
 (() => {
   'use strict';
   const bits={bold:1,italic:2,highlight:4};
@@ -58,12 +58,24 @@
     dirty=value;
     window.dispatchEvent(new Event('desk-format-change'));
   }
-  function open({body,name,label,runs:initial,onSave}) {
+  // Move the unaffected parts of each annotation past one edit. When typing
+  // inside a marked phrase, extend it. Replacements don't inherit old marks.
+  function editRuns(runs,start,end,length){
+    const out=[],shift=length-(end-start);
+    for(const [a,b,mask] of runs){
+      if(a<start)add(out,a,Math.min(b,start),mask);
+      if(start===end&&a<start&&start<b)add(out,start,start+length,mask);
+      if(b>end)add(out,Math.max(a,end)+shift,b+shift,mask);
+    }
+    return out;
+  }
+  function open({body,name,label,runs:initial,onSave,host,onClose}) {
     if(document.getElementById('format-editor'))return;
-    const dialog=document.createElement('dialog');
+    const dialog=document.createElement(host?'section':'dialog');
+    if(host)dialog.className='fmt-inline';
     dialog.id='format-editor';dialog.setAttribute('aria-labelledby','fmt-title');
     dialog.innerHTML=`
-      <div class="fmt-head"><h2 id="fmt-title">文字格式</h2><span></span></div>
+      <div class="fmt-head"><h2 id="fmt-title">编辑与标注</h2><span></span></div>
       <div class="fmt-tools" role="group" aria-label="标记所选文字">
         <button type="button" data-fmt="bold" aria-label="加粗" title="加粗" aria-keyshortcuts="Control+B Meta+B"><b>B</b><span>加粗</span></button>
         <button type="button" data-fmt="italic" aria-label="斜体" title="斜体" aria-keyshortcuts="Control+I Meta+I"><i>I</i><span>斜体</span></button>
@@ -72,10 +84,11 @@
         ${names.map((caption,i)=>`<button type="button" data-fmt-color="${i}" aria-label="${caption}" title="${caption}"><span aria-hidden="true">${i?'✓':'A'}</span></button>`).join('')}
       </div>
       <div class="fmt-info" role="status" id="fmt-info"></div>
-      <article id="format-text" aria-describedby="fmt-info" tabindex="0"></article>
+      <article id="format-text" contenteditable="plaintext-only" role="textbox" aria-multiline="true" aria-describedby="fmt-info" tabindex="0"></article>
       <div class="fmt-error" role="alert" hidden></div>
       <div class="fmt-foot">
         <button type="button" data-fmt="undo" aria-keyshortcuts="Control+Z Meta+Z">撤销</button>
+        <button type="button" data-fmt="redo" aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z">重做</button>
         <button type="button" data-fmt="clear">清除格式</button>
         <button type="button" data-fmt="cancel">取消</button>
         <button type="button" data-fmt="save" aria-keyshortcuts="Control+S Meta+S">保存</button>
@@ -85,69 +98,118 @@
     const buttons=[...dialog.querySelectorAll('button')];
     $('.fmt-head span').textContent=[name,label].filter(Boolean).join(' · ');
     page.setAttribute('aria-label',label||'正文');
-    const history=[];
-    let runs=normalize(body,initial),selected=null,nodes=[],offsets,saving=false;
-    const original=JSON.stringify(runs);
+    const history=[],redo=[];
+    let runs=normalize(body,initial),selected=[0,0],saving=false,composing=false,closed=false;
+    const original=JSON.stringify(runs),originalBody=body;
+    const editable=page.contentEditable==='plaintext-only'?'plaintext-only':'true';
+    page.contentEditable=editable;
 
     function controls(){
-      const all=selected?[...pieces(body.length,runs)].filter(([a,b])=>b>selected[0]&&a<selected[1]):[];
+      const highlight=selected[0]!==selected[1];
+      const all=highlight?[...pieces(body.length,runs)].filter(([a,b])=>b>selected[0]&&a<selected[1]):[];
       for(const button of buttons){
         const {fmt,fmtColor}=button.dataset;
         if(fmt in bits||fmtColor!==undefined){
           const matches=all.filter(([, ,mask])=>fmtColor!==undefined?(mask>>3)===Number(fmtColor):mask&bits[fmt]).length;
           button.setAttribute('aria-pressed',!matches?'false':matches===all.length?'true':'mixed');
-          button.disabled=saving||!all.length;
+          button.disabled=saving||composing||!all.length;
         }else{
-          button.disabled=saving||(fmt==='undo'&&!history.length)||(fmt==='clear'&&!all.some(r=>r[2]))||(fmt==='save'&&!dirty);
+          button.disabled=saving||composing||(fmt==='undo'&&!history.length)||(fmt==='redo'&&!redo.length)||
+            (fmt==='clear'&&!all.some(r=>r[2]))||(fmt==='save'&&!dirty);
         }
       }
       $('[data-fmt=save]').textContent=saving?'保存中…':'保存';
-      if(selected){
+      if(highlight){
         const length=selected[1]-selected[0];
         info.textContent=(length>4000?'已选中文字':'已选 '+[...body.slice(...selected)].length+' 字')+'，可叠加格式。';
       }else{
-        info.textContent=matchMedia('(pointer: coarse)').matches?'长按正文选中文字，再点上方样式。':'选中正文中的文字，再点上方样式。';
+        info.textContent=dirty?'有未保存的修改 · 正文和标注将一起保存':'直接编辑正文，选中文字后可标注。';
       }
     }
-    function draw(){
+    function draw(restore=true){
       const fragment=document.createDocumentFragment(),top=page.scrollTop;
-      offsets=new WeakMap();nodes=[];
+      const nodes=[];
       for(const [a,b,mask] of pieces(body.length,runs)){
         const text=document.createTextNode(body.slice(a,b));
-        offsets.set(text,a);nodes.push({text,a,b});
+        nodes.push({text,a,b});
         if(mask){
           const span=document.createElement('span');
           span.className=classes(mask);span.append(text);
-          offsets.set(span,a);fragment.append(span);
+          fragment.append(span);
         }else fragment.append(text);
       }
+      if(!body||body.endsWith('\n'))fragment.append(document.createElement('br'));
       page.replaceChildren(fragment);
-      if(selected){
+      if(restore){
+        page.focus({preventScroll:true});
         const [start,end]=selected;
-        const first=nodes.find(n=>n.b>start),last=nodes.find(n=>n.b>=end);
+        const first=nodes.find(n=>n.b>=start),last=nodes.find(n=>n.b>=end);
         const range=document.createRange();
-        range.setStart(first.text,start-first.a);range.setEnd(last.text,end-last.a);
+        if(first&&last){
+          range.setStart(first.text,start-first.a);range.setEnd(last.text,end-last.a);
+        }else range.setStart(page,0);
         const selection=window.getSelection();
         selection.removeAllRanges();selection.addRange(range);
+        page.scrollTop=top;
+        const caret=range.getBoundingClientRect(),box=page.getBoundingClientRect();
+        if(caret.height&&start===end){
+          if(caret.bottom>box.bottom-12)page.scrollTop+=caret.bottom-box.bottom+12;
+          else if(caret.top<box.top+8)page.scrollTop-=box.top+8-caret.top;
+        }
       }
-      page.scrollTop=top;
       controls();
     }
-    function point(node,index){
-      if(node===page)return nodes[index]?.a??body.length;
-      return offsets.get(node)+(node.nodeType===3?index:index?node.textContent.length:0);
-    }
-    // Keep offsets when WebKit dismisses its selection handles on a toolbar tap.
-    function remember(){
+    function position(){
       const selection=window.getSelection();
-      if(saving||!selection?.rangeCount||selection.isCollapsed)return;
+      if(!selection?.rangeCount)return;
       const r=selection.getRangeAt(0);
       if(!page.contains(r.startContainer)||!page.contains(r.endContainer))return;
-      const a=point(r.startContainer,r.startOffset),b=point(r.endContainer,r.endOffset);
-      if(a<b&&(selected?.[0]!==a||selected[1]!==b)){selected=[a,b];controls()}
+      const prior=document.createRange();
+      prior.setStart(page,0);prior.setEnd(r.startContainer,r.startOffset);
+      const start=prior.toString().length;
+      return [start,start+r.toString().length];
+    }
+    function remember(){
+      if(saving||composing||closed)return;
+      const p=position();
+      if(p&&(p[0]!==selected[0]||p[1]!==selected[1])){selected=p;controls()}
+    }
+    function snapshot(){return {body,runs,selected}}
+    function checkpoint(){
+      if(history.length===50)history.shift();
+      history.push(snapshot());redo.length=0;
+    }
+    function restore(back){
+      const [from,to]=back?[history,redo]:[redo,history];
+      if(from.length){to.push(snapshot());({body,runs,selected}=from.pop());changed()}
+    }
+    function insert(value){
+      if(saving||composing)return;
+      remember();
+      const [a,b]=selected;
+      value=value.replace(/\r\n?/g,'\n');
+      checkpoint();
+      body=body.slice(0,a)+value+body.slice(b);
+      runs=editRuns(runs,a,b,value.length);
+      selected=[a+value.length,a+value.length];changed();
+    }
+    function readInput(){
+      if(composing||saving||closed)return;
+      const next=page.textContent,caret=position()||[next.length,next.length];
+      if(body===next){notify(isChanged());controls();return}
+      const limit=Math.min(body.length,next.length);
+      let start=0,tail=0;
+      // Use the post-edit caret to disambiguate insertion among repeated letters.
+      while(start<limit&&start<caret[0]&&body[start]===next[start])start++;
+      while(tail<limit-start&&tail<next.length-caret[0]&&body[body.length-1-tail]===next[next.length-1-tail])tail++;
+      if(start&&/[\uD800-\uDBFF]/.test(body[start-1]))start--;
+      if(tail&&/[\uDC00-\uDFFF]/.test(body[body.length-tail]))tail--;
+      checkpoint();
+      runs=editRuns(runs,start,body.length-tail,next.length-tail-start);
+      body=next;selected=caret;changed();
     }
     function change(fmt,color){
-      if(!selected)return;
+      if(selected[0]===selected[1])return;
       const [left,right]=selected,all=[...pieces(body.length,runs)],flag=bits[fmt];
       const remove=flag&&all.every(([a,b,mask])=>a>=right||b<=left||mask&flag);
       const next=[];
@@ -159,28 +221,61 @@
         add(next,right,b,mask);
       }
       if(JSON.stringify(next)===JSON.stringify(runs))return;
-      if(history.length===50)history.shift();
-      history.push({runs,selected});runs=next;
+      checkpoint();runs=next;
       changed();
     }
+    const isChanged=()=>body!==originalBody||JSON.stringify(runs)!==original;
     function changed(){
       error.hidden=true;
-      notify(JSON.stringify(runs)!==original);
+      notify(isChanged());
       draw();
     }
+    function close(saved=false){
+      if(closed)return true;
+      if(composing||(!saved&&saving))return false;
+      if(!saved&&dirty&&!confirm('放弃这次正文和标注的修改吗？'))return false;
+      closed=true;
+      document.removeEventListener('selectionchange',remember);
+      if(dialog.open)dialog.close();
+      dialog.remove();notify(false);
+      onClose?.(saved);
+      return true;
+    }
     async function save(){
-      if(saving||!dirty)return;
-      error.hidden=true;saving=true;controls();
+      if(saving||composing||!dirty)return;
+      error.hidden=true;saving=true;page.contentEditable='false';controls();
       try{
-        await onSave(runs.map(row=>row.slice()));
-        dialog.close();
+        await onSave(runs.map(row=>row.slice()),body);
+        close(true);
       }catch(err){
-        saving=false;controls();
-        error.textContent=err?.message||'格式未保存，请重试。';
+        saving=false;page.contentEditable=editable;controls();
+        error.textContent=err?.message||'正文和标注未保存，请重试。';
         error.hidden=false;
       }
     }
-    page.onpointerdown=()=>{if(selected&&!saving){selected=null;controls()}};
+    // Do not rebuild DOM, move the caret or segment a Chinese IME composition.
+    page.addEventListener('compositionstart',()=>{remember();composing=true;notify(true);controls()});
+    page.addEventListener('compositionend',()=>{composing=false;readInput()});
+    page.oninput=e=>{e.stopPropagation();if(!e.isComposing)readInput()};
+    page.onpaste=e=>{
+      e.preventDefault();
+      const text=e.clipboardData?.getData('text/plain');
+      if(text)insert(text);
+    };
+    page.ondrop=e=>e.preventDefault();
+    page.onbeforeinput=e=>{
+      if(saving){e.preventDefault();return}
+      if(e.isComposing||composing)return;
+      remember();
+      if(!e.cancelable)return;
+      if(['insertLineBreak','insertParagraph'].includes(e.inputType)){
+        e.preventDefault();insert('\n');
+      }else if(['historyUndo','historyRedo'].includes(e.inputType)){
+        e.preventDefault();restore(e.inputType==='historyUndo');
+      }else if(e.inputType.startsWith('format')||['insertFromPaste','insertFromDrop'].includes(e.inputType)){
+        e.preventDefault();
+      }
+    };
     dialog.onpointerdown=e=>{if(e.target.closest('button'))remember()};
     dialog.onmousedown=e=>{if(e.target.closest('button'))e.preventDefault()};
     dialog.onclick=e=>{
@@ -188,33 +283,30 @@
       const button=e.target.closest('button');
       if(!button||button.disabled||saving)return;
       const {fmt,fmtColor}=button.dataset;
-      if(fmt==='cancel')return dialog.close();
+      if(fmt==='cancel')return close();
       if(fmt==='save')return save();
-      if(fmt==='undo'){
-        if(history.length){({runs,selected}=history.pop());changed()}
-        return;
-      }
+      if(fmt==='undo'||fmt==='redo')return restore(fmt==='undo');
       remember();change(fmt,fmtColor);
     };
     dialog.onkeydown=e=>{
       e.stopPropagation();
-      if(!(e.ctrlKey||e.metaKey)||e.altKey||e.shiftKey)return;
+      if(e.isComposing||composing||saving)return;
+      if(e.key==='Escape'){e.preventDefault();close();return}
+      if(!(e.ctrlKey||e.metaKey)||e.altKey)return;
       const key=e.key.toLowerCase();
-      const fmt={b:'bold',i:'italic',s:'save',z:'undo'}[key];
+      const fmt=e.shiftKey?(key==='z'?'redo':null):{b:'bold',i:'italic',s:'save',z:'undo',y:'redo'}[key];
       if(fmt){e.preventDefault();remember();$('[data-fmt='+fmt+']').click()}
       if(key==='a'&&!saving){
         e.preventDefault();window.getSelection().selectAllChildren(page);remember();
       }
     };
-    dialog.oncancel=e=>{if(saving)e.preventDefault()};
-    dialog.onclose=()=>{
-      document.removeEventListener('selectionchange',remember);
-      dialog.remove();notify(false);
-    };
-    document.body.append(dialog);
-    draw();
+    dialog.oncancel=e=>{e.preventDefault();close()};
+    (host||document.body).append(dialog);
+    draw(false);
     document.addEventListener('selectionchange',remember);
-    dialog.showModal();page.focus({preventScroll:true});
+    if(!host)dialog.showModal();
+    page.focus({preventScroll:true});
+    return {dirty:()=>!closed&&(dirty||saving||composing),close:()=>close()};
   }
   window.deskFormat=Object.freeze({open,render,dirty:()=>dirty});
 })();

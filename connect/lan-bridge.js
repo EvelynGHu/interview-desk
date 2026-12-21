@@ -59,6 +59,10 @@
     // Only retry an explicit revision rejection. A timeout may mean the write succeeded.
     if (result.code !== 'stale' || !base || base.project !== req.project || base.rev !== req.rev)
       return result;
+    // Category changes and project notes can affect more than one record.
+    // Do not replay them against a newer version based on one person's ID.
+    if (req.op === 'categories' || req.op === 'sticky' || (req.op === 'add' && req.cat))
+      return result;
     const latest = await post('/api', token, {op: 'state', project: req.project});
     if (!latest.ok || latest.project !== req.project) return result;
     const person = (state, id) => state.people.find(p => p.id === id);
