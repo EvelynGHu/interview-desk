@@ -21,7 +21,7 @@ PLAN, DRAFT, SUGGEST = "interview_plan", "interview_get_draft", "interview_sugge
 ARGS = {
     "project": dict(type="string", minLength=1, maxLength=100, description="选题短名，不是路径"),
     "id": dict(type="string", minLength=1, maxLength=120, description="interview_plan 提供的人员编号"),
-    "tab": dict(type="string", enum=["invite", "outline"], description="约访话术 invite 或对外访纲 outline"),
+    "tab": dict(type="string", enum=["invite", "outline"], description="约访话术 invite 或访纲 outline"),
     "body": dict(type="string", minLength=1, maxLength=20000, description="完整对外建议稿，不含内部备注或无关信息"),
     "rev": dict(type="string", pattern="^[0-9a-f]{64}$", description="刚读取目标稿件时获得的版本标识"),
 }
@@ -117,7 +117,7 @@ class Desk:
         project = args["project"]
         insist(name_ok(project) and (not self.project or project in self.project), "选题名无效或未授权。")
         if tool != PLAN:
-            insist(args["tab"] in ("invite", "outline"), "仅可访问邀约或对外访纲。")
+            insist(args["tab"] in ("invite", "outline"), "仅可访问邀约或访纲。")
         folder = self.root / project
         insist(not folder.is_symlink() and folder.is_dir() and folder.resolve().parent == self.root,
                "请选择工作目录中的真实选题。")

@@ -1,7 +1,7 @@
 'use strict';
 // Research sessions belong to one person. Screenshots and the submission packet stay in memory.
 (() => {
-  const fields={research:'公开资料',channel:'联系渠道',invite:'约访话术',outline:'对外访纲',private:'私人笔记'};
+  const fields={research:'公开资料',channel:'联系渠道',invite:'约访话术',outline:'访纲',private:'私人笔记'};
   const names=Object.keys(fields);
   const desktop=!!window.interviewDesktop;
   const button=(id,text,icon='',cls='')=>`<button type="button" id="${id}" class="${cls}">${icon?ic(icon,15):''}${esc(text)}</button>`;
@@ -360,7 +360,7 @@
             if(window.conversationRunning()||pendingAI)throw Error('请先等上一条研究完成。');
             return preview(s,person());
           case 'deep-example':case 'deep-plan':
-            s.draft=(el.id==='deep-example'?'请核实与选题有关的公开帖子和报道，整理关键时间线、各方说法和证据缺口，再拟邀约与访纲。':'从这位受访者的公开经历中找出与选题关系最紧密的细节，准备一段可直接发送的约访私信、对外访纲和内部追问。')+(s.draft?'\n'+s.draft:'');
+            s.draft=(el.id==='deep-example'?'请核实与选题有关的公开帖子和报道，整理关键时间线、各方说法和证据缺口，再拟邀约与访纲。':'从这位受访者的公开经历中找出与选题关系最紧密的细节，准备一段可直接发送的约访私信、访纲和内部追问。')+(s.draft?'\n'+s.draft:'');
             q.value=s.draft;q.focus();signal();
         }
       }catch(err){failure(s,err)}

@@ -30,7 +30,7 @@
   const note = placeholder => `<label>简短记录<textarea name="note" rows="3" maxlength="1200" placeholder="${placeholder}"></textarea></label>`;
   const groups = {starred:'星标受访者',todo:'待推进',booked:'已约时间',wait:'等回复',ref:'同行线索',pool:'可采访',closed:'已结束',deferred:'暂不考虑'};
   const section = p => ['starred','deferred'].includes(p.drafts.roster)?p.drafts.roster:p.group;
-  const tabs = {invite:'约访话术',outline:'对外访纲',research:'资料与采访',private:'私人笔记'};
+  const tabs = {invite:'约访话术',outline:'访纲',research:'资料与采访',private:'私人笔记'};
   const sub = {research:'公开资料',channel:'联系渠道',interview:'我的采访'};
   const labels = {...tabs,...sub,roster:'名单标记'};
   const libraryTypes = {all:'全部',interview:'采访',private:'私人笔记',research:'公开资料',channel:'联系渠道'};

@@ -29,7 +29,7 @@ const person=()=>data?.people.find(p=>p.id===who);
 const modal=$('#modal');
 const groups={starred:'星标受访者',todo:'待推进',booked:'已约时间',wait:'等回复',ref:'同行线索',closed:'已结束',pool:'可采访',deferred:'暂不考虑'};
 let collapsed=new Set(['ref','deferred']);
-const tabs={invite:'约访话术',outline:'对外访纲',research:'资料与采访',private:'私人笔记'};
+const tabs={invite:'约访话术',outline:'访纲',research:'资料与采访',private:'私人笔记'};
 const sent={'邀约已发':'邀约','访纲已发':'访纲','跟进已发':'跟进','已请代转':'代转'};
 const closed=['暂停','拒访','已完成'];
 const critical=[...Object.keys(sent),...closed,'已核未发','恢复','代转结束'];
