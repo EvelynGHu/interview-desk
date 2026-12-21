@@ -3,11 +3,12 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import struct
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'mac'))
@@ -75,9 +76,40 @@ class Mobile(unittest.TestCase):
                                      origin=self.env['DESK_ORIGIN'])
             self.assertEqual(listener.origin, phone.origin)
             self.assertEqual(listener.authority, 'localhost:8443')
-        self.assertTrue(server.ICON.startswith(b'\x89PNG'))
-        for name in set(server.PUBLIC_FILES) - {'icon.png'}:
+        for name in server.PUBLIC_FILES:
             self.assertTrue((ROOT/'ui'/name).is_file())
+
+    def test_home_screen_session(self):
+        (self.home / 'owner.sha').write_text(server.digest('mock'))
+        store = server.Store(self.home)
+        def code():
+            return store.dispatch(dict(op='pair'), True, '')[0]['code']
+        first = store.dispatch(dict(op='claim', code=code()), False, '')[1]
+        safari = server.session_hash(first)
+        second = dict(op='claim', code=code(), independent=True)
+        with self.assertRaises(server.Problem):
+            store.dispatch(dict(second, independent='true'), False, safari)
+        home = server.session_hash(store.dispatch(second, False, safari)[1])
+        self.assertNotEqual(safari, home)
+        with self.assertRaises(server.Problem):
+            store.dispatch(second, False, safari)
+        store.dispatch(dict(op='head'), False, home)
+        store.dispatch(dict(op='logout'), False, home)
+        with self.assertRaises(server.Problem):
+            store.dispatch(dict(op='head'), False, home)
+        store.dispatch(dict(op='head'), False, safari)
+        store.dispatch(dict(op='claim', code=code()), False, safari)
+        with self.assertRaises(server.Problem):
+            store.dispatch(dict(op='head'), False, safari)
+
+    def test_home_screen_icon(self):
+        handler = Mock(path='/icon.png?v=2')
+        handler.server.web = ROOT / 'ui'
+        server.Handler.serve_file(handler)
+        png = (ROOT / 'ui/icon.png').read_bytes()
+        handler.reply.assert_called_once_with(200, png, 'image/png')
+        self.assertTrue(png.startswith(b'\x89PNG\r\n\x1a\n'))
+        self.assertEqual(struct.unpack('>2I2B', png[16:26]), (180, 180, 8, 2))
 
 
 if __name__ == '__main__':

@@ -7,13 +7,16 @@ func ink(_ value: Int, alpha: CGFloat = 1) -> CGColor {
     CGColor(red: CGFloat(value >> 16) / 255, green: CGFloat((value >> 8) & 255) / 255,
             blue: CGFloat(value & 255) / 255, alpha: alpha)
 }
-func draw(_ size: Int, to path: URL) {
+func draw(_ size: Int, to path: URL, touchIcon: Bool = false) {
     let space = CGColorSpaceCreateDeviceRGB()
+    let alpha: CGImageAlphaInfo = touchIcon ? .noneSkipLast : .premultipliedLast
     let ctx = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8,
-                        bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-    let scale = CGFloat(size) / 1024
+                        bytesPerRow: 0, space: space, bitmapInfo: alpha.rawValue)!
+    // iOS supplies the rounded mask. Exclude the Mac icon's transparent margins.
+    let inset: CGFloat = touchIcon ? 96 : 0
+    let scale = CGFloat(size) / (1024 - 2 * inset)
     ctx.scaleBy(x: scale, y: -scale)
-    ctx.translateBy(x: 0, y: -1024)
+    ctx.translateBy(x: -inset, y: inset - 1024)
     func box(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, _ rad: CGFloat) -> CGPath {
         CGPath(roundedRect: CGRect(x: x, y: y, width: w, height: h),
                cornerWidth: rad, cornerHeight: rad, transform: nil)
@@ -39,14 +42,19 @@ func draw(_ size: Int, to path: URL) {
                                options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
         ctx.restoreGState()
     }
-    let bg = box(96, 96, 832, 832, 191)
-    ctx.saveGState()
-    ctx.setShadow(offset: CGSize(width: 0, height: -15 * scale), blur: 25 * scale,
-                  color: ink(0x041413, alpha: 0.35))
-    fill(bg, ink(0x103937))
-    ctx.restoreGState()
+    let bg = touchIcon ? CGPath(rect: CGRect(x: 0, y: 0, width: 1024, height: 1024), transform: nil)
+                       : box(96, 96, 832, 832, 191)
+    if !touchIcon {
+        ctx.saveGState()
+        ctx.setShadow(offset: CGSize(width: 0, height: -15 * scale), blur: 25 * scale,
+                      color: ink(0x041413, alpha: 0.35))
+        fill(bg, ink(0x103937))
+        ctx.restoreGState()
+    }
     shade(bg, ink(0x20565B), ink(0x0A2D31), 96, 930)
-    strip(box(99, 99, 826, 826, 189), ink(0xE0FFF8, alpha: 0.18), width: 5)
+    if !touchIcon {
+        strip(box(99, 99, 826, 826, 189), ink(0xE0FFF8, alpha: 0.18), width: 5)
+    }
     let dark = ink(0x123E41), amber = ink(0xE2683B)
     ctx.saveGState()
     ctx.translateBy(x: 516, y: 520)
@@ -86,6 +94,11 @@ func draw(_ size: Int, to path: URL) {
     let dest = CGImageDestinationCreateWithURL(path as CFURL, "public.png" as CFString, 1, nil)!
     CGImageDestinationAddImage(dest, ctx.makeImage()!, nil)
     precondition(CGImageDestinationFinalize(dest))
+}
+// Regenerate with: swift app/icon.swift --touch-icon mobile/ui/icon.png
+if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--touch-icon" {
+    draw(180, to: URL(fileURLWithPath: CommandLine.arguments[2]), touchIcon: true)
+    exit(0)
 }
 let folder = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
 for pts in [16, 32, 128, 256, 512] {

@@ -180,7 +180,7 @@
         <p class="phone-warning">启用后会同步指定工作目录内的所有选题，包括私人笔记。未启用时不连接服务器。</p>
       </div>
       <div id="phone-guide">
-        <p>用 iPhone 相机扫码，选择在 Safari 打开。配对码 10 分钟内有效，只能使用一次。</p>
+        <p>从主屏幕打开「采访台」，点「扫码配对」对准新码。仅在 Safari 使用可直接用系统相机。配对码 10 分钟内有效，限用一次。</p>
         <p class="phone-warning">扫码后可读写所有选题，包括私人笔记。请勿分享二维码。</p>
         <div id="phone-qr" hidden><img id="phone-code" alt="采访台一次性配对二维码" draggable="false">
           <small id="phone-timer"></small></div>

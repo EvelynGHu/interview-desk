@@ -106,7 +106,7 @@ class Phone(unittest.TestCase):
         self.assertFalse(self.info()["qr"])
 
     def test_authentication(self):
-        for path in ("/", "/phone.js", "/phone.css", "/bridge.js"):
+        for path in ("/", "/library.js", "/phone.js", "/phone.css", "/bridge.js"):
             status, body = self.request("GET", path)
             self.assertEqual(status, 200)
             self.assertNotIn(demo.PROJECT, body)

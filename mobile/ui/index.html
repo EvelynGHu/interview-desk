@@ -7,8 +7,16 @@
   <meta name="format-detection" content="telephone=no,email=no,address=no">
   <meta name="theme-color" content="#fffefa">
   <title>采访台</title>
-  <link rel="apple-touch-icon" href="icon.png">
+  <!-- remote only -->
+  <meta name="apple-mobile-web-app-title" content="采访台">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <link rel="apple-touch-icon" sizes="180x180" href="/icon.png?v=2">
+  <link rel="icon" type="image/png" href="/icon.png?v=2">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <!-- /remote only -->
   <link rel="stylesheet" href="./phone.css">
+  <script src="library.js" defer></script>
   <script src="model.js" defer></script>
   <script src="./bridge.js" defer></script>
   <script src="./phone.js" defer></script>

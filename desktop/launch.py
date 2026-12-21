@@ -66,6 +66,7 @@ def assets():
            for name in ("conversation.js", "conversation.css", "connect.js", "connect.css", "envelope.js")},
         "/style.css": ("text/css", css),
         "/bridge.js": ("text/javascript", (HERE / "bridge.js").read_bytes()),
+        "/library.js": ("text/javascript", (REPO / "mobile/ui/library.js").read_bytes()),
         "/app.js": ("text/javascript", app),
         "/deskplus.js": ("text/javascript", (web / "deskplus.js").read_bytes()),
     }

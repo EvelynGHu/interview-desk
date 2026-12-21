@@ -1,0 +1,12 @@
+{
+  "id": "/",
+  "name": "采访台",
+  "short_name": "采访台",
+  "lang": "zh-CN",
+  "display": "standalone",
+  "start_url": "/",
+  "scope": "/",
+  "background_color": "#fffefa",
+  "theme_color": "#fffefa",
+  "icons": [{"src": "/icon.png?v=2", "type": "image/png", "sizes": "180x180", "purpose": "any maskable"}]
+}

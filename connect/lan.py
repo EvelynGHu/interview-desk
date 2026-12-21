@@ -95,9 +95,10 @@ def _networks():
 
 def _assets(ui):
     page = (ui / "index.html").read_text(encoding="utf-8")
-    page = page.replace('<link rel="apple-touch-icon" href="icon.png">', '')
+    page = re.sub(r"<!-- remote only -->.*?<!-- /remote only -->", "", page, flags=re.S)
     page = page.replace('<script src="model.js" defer></script>', '')
     return {"/": ("text/html", page.encode()),
+            "/library.js": ("text/javascript", (ui / "library.js").read_bytes()),
             "/phone.css": ("text/css", (ui / "phone.css").read_bytes()),
             "/bridge.js": ("text/javascript", (HERE / "lan-bridge.js").read_bytes()),
             "/phone.js": ("text/javascript", (ui / "phone.js").read_bytes())}

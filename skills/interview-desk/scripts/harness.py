@@ -235,7 +235,19 @@ def run(root, req):
                 if tab == "roster":
                     require(req.get("body") in ("starred", "deferred", ""), "请核对名单标记")
                 require(draft or req.get("clear") is True, "清空稿件需再次确认")
-                docs.setdefault(who,{})[tab] = req["body"] if draft else ""
+                record = docs.setdefault(who, {})
+                value = req["body"] if draft else ""
+                if tab in ("interview", "research", "channel", "private"):
+                    field = "origins_" + tab
+                    if "origins" in req and value:
+                        tags = req["origins"]
+                        count = value.replace("\r\n", "\n").replace("\r", "\n").count("\n") + 1
+                        require(isinstance(tags, str) and len(tags) == count and re.fullmatch("[mau]+", tags),
+                                "资料来源与正文不匹配，请刷新重试")
+                        record[field] = tags
+                    elif value != record.get(tab):
+                        record.pop(field, None)
+                record[tab] = value
                 save(folder/TEXT,docs)
                 event = {"invite":"邀约草拟","outline":"访纲草拟"}.get(tab)
                 if draft and event and not any(x["event"] == event for x in rows[who]["history"]):

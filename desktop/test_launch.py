@@ -56,7 +56,7 @@ class BrowserDesk(unittest.TestCase):
 
     def test_web_assets(self):
         self.assertEqual(self.server.server_address[0], "127.0.0.1")
-        for path in ("/", "/app.js", "/style.css", "/deskplus.js", "/bridge.js"):
+        for path in ("/", "/library.js", "/app.js", "/style.css", "/deskplus.js", "/bridge.js"):
             status, text = self.send("GET", path)
             self.assertEqual(status, 200)
             self.assertNotIn(self.ticket, text)

@@ -34,7 +34,7 @@ APP_V14 = tuple("Contents/" + item for item in (
     "Resources/phone/snapshots.py", "Resources/web/phone-panel.js", "Resources/web/phone-panel.css",
 ))
 
-APP_FILES = APP_V14 + tuple("Contents/Resources/" + item for item in (
+APP_V15 = APP_V14 + tuple("Contents/Resources/" + item for item in (
     "connect/service.py", "connect/cloud.py", "connect/lan.py", "connect/lan-bridge.js",
     "connect/ui/index.html", "connect/ui/phone.js", "connect/ui/phone.css",
     "connect/vendor/segno/__init__.py", "connect/vendor/segno/encoder.py",
@@ -42,6 +42,9 @@ APP_FILES = APP_V14 + tuple("Contents/Resources/" + item for item in (
     "connect/vendor/segno/writers.py", "connect/vendor/segno/LICENSE",
     "web/connect.js", "web/connect.css", "web/envelope.js", "web/conversation.js", "web/conversation.css",
 ))
+
+
+APP_FILES = APP_V15 + ("Contents/Resources/web/library.js", "Contents/Resources/connect/ui/library.js")
 
 
 def local_path(path):
@@ -58,6 +61,8 @@ def receipt(kind, folder, previous=None):
     files = APP_FILES if kind == "app" else SKILL_FILES
     # Earlier releases had no phone module or Windows lock helper.
     if previous is not None:
+        if kind == "app" and isinstance(previous, dict) and set(previous) == set(APP_V15):
+            files = APP_V15
         old = APP_V14 if kind == "app" else SKILL_FILES
         if isinstance(previous, dict) and set(previous) == set(old):
             files = old

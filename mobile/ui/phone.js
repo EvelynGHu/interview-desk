@@ -15,6 +15,7 @@
     refresh:'M3 11a9 9 0 0 1 15-6l2 2M20 3v5h-5M21 13a9 9 0 0 1-15 6l-2-2m0 4v-5h5',
     search:'M17.5 10.5a7 7 0 1 1-14 0 7 7 0 1 1 14 0ZM16 16l5 5',
     story:'M5 3h14a1 1 0 0 1 1 1v16H6a2 2 0 0 1-2-2V4a1 1 0 0 1 1-1Zm15 13H6a2 2 0 0 0-2 2M8 7h8M8 11h5',
+    folder:'M3 7V5a1 1 0 0 1 1-1h6l2 3h8a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V7Zm0 3h18',
     exit:'M10 4H4v16h6m-1-8h12m-5-5 5 5-5 5',copy:'M8 8h13v13H8zM4 16H3V3h13v1',
     lock:'M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3'
   };
@@ -30,10 +31,12 @@
   const tabs = {invite:'约访话术',outline:'对外访纲',research:'资料与采访',private:'私人笔记'};
   const sub = {research:'公开资料',channel:'联系渠道',interview:'我的采访'};
   const labels = {...tabs,...sub,roster:'名单标记'};
+  const libraryTypes = {all:'全部',interview:'采访',private:'私人笔记',research:'公开资料',channel:'联系渠道'};
   const sent = {'邀约已发':'邀约','访纲已发':'访纲','跟进已发':'跟进','已请代转':'代转'};
   const stop = ['暂停','拒访','已完成'];
   const profile = key => Object.hasOwn(sub,key);
   let state, focusId='', tab='', search='', category='', filter='', listScroll=0;
+  let library=null;
   const folded = new Set(['closed','ref','deferred']);
   let busy=false, dirty=false, submitHandler, toastTimer, review;
   const current = () => state?.people.find(p=>p.id===focusId);
@@ -78,6 +81,7 @@
       }
       if(!confirm(question))throw Error('未提交，填写的内容仍在。');
     }
+    payload=window.deskLibraryWrite(payload,state.people);
     return request({project:state.project,rev:state.rev,...payload});
   }
   function showUpdate(req,{latest,changed}) {
@@ -144,7 +148,7 @@
   }
   function top(detail=false) {
     const start=detail
-      ? `${button('back','名单','back','link back')}<div class="grow top-project truncate">${esc(title())}</div>`
+      ? `${button('back',library&&focusId?'资料库':'名单','back','link back')}<div class="grow top-project truncate">${esc(title())}</div>`
       : `<div class="brand grow">${icon('brand',32)}采访台${state?'<span class="sync-label">'+esc(window.deskSyncLabel||'加密同步')+'</span>':''}</div>${state?.project ? button('brief','选题卡','story') : ''}`;
     return `<header class="top"><div class="topbar">${start}${button('refresh','刷新','refresh','icon')}${!detail?button('exit','退出','exit','icon'):''}</div></header>`;
   }
@@ -153,9 +157,9 @@
     const p=current();
     if(!p) { focusId='';return; }
     tab=page || (p.stop?'private':p.label==='初访已完成'?'interview':p.tab||'invite');
-    folded.delete(section(p));
+    if(!library)folded.delete(section(p));
   }
-  function resetFilters() { category='';filter='';search='';listScroll=0; }
+  function resetFilters() { category='';filter='';search='';listScroll=0;library=null; }
   async function reload(project=state?.project||'') {
     const data=await request({op:'state',project});
     const same=state?.project===data.project;
@@ -167,12 +171,14 @@
   }
   function render() {
     if(current()) return detail();
+    if(library) return renderLibrary();
     const cats=[...new Set(state.people.map(p=>p.drafts.cat).filter(Boolean))];
     if(!cats.includes(category))category='';
     app.innerHTML=top()+`<main>
       <button type="button" data-do="projects" class="topic" aria-label="切换选题"><span>${esc(title())}</span>${icon('down',21)}</button>
       ${!state.project ? '<div class="empty"><h2>还没有选题</h2><p>请先在电脑上新建选题并同步。</p></div>' : `
       <div class="flex list-head"><h2 class="grow">采访名单<span class="count">${state.people.length}</span></h2>
+        ${button('library','资料库','folder','link library-entry')}
         ${button('add','添加联系人','plus','primary')}
       </div>
       <div class="filters">
@@ -211,6 +217,68 @@
         </div>`;
       }).join('')}</section>`;
     }).join('')||`<div class="empty">${icon('search',28)}<p>${state.people.length?'没有符合条件的人':'还没有联系人'}</p>${state.people.length?button('clear','清除筛选'):''}</div>`;
+  }
+  function libraryCard(entry,q) {
+    const {id,tab:key,name,role,body}=entry;
+    const match=q?body.toLowerCase().indexOf(q):-1;
+    if(q&&match<0&&![name,role].some(text=>text?.toLowerCase().includes(q)))return '';
+    const start=Math.max(0,match-10),end=start+120;
+    const excerpt=body.slice(start,end);
+    const hit=match-start;
+    const preview=hit<0?esc(excerpt):esc(excerpt.slice(0,hit))+'<mark>'+
+      esc(excerpt.slice(hit,hit+q.length))+'</mark>'+esc(excerpt.slice(hit+q.length));
+    return `<button type="button" class="library-card" data-person="${esc(id)}" data-page="${esc(key)}">
+      <span class="flex"><strong class="truncate">${esc(name)}</strong>
+        <span class="grow muted truncate">${esc(role)}</span>
+        <span class="library-type">${key==='private'?icon('lock',13):''}${libraryTypes[key]}</span>${icon('right',15)}
+      </span>
+      <span class="library-preview">${start?'…':''}${preview}${end<body.length?'…':''}</span>
+    </button>`;
+  }
+  function renderLibrary() {
+    const entries=window.deskLibraryEntries(state.people);
+    const mine=library.source==='mine';
+    app.innerHTML=top(true)+`<main class="library">
+      <h1>资料库<span class="count">${entries.length} 份</span></h1>
+      <nav class="tabs" aria-label="资料来源">
+        <button type="button" data-source="mine" aria-pressed="${mine}">我的资料</button>
+        <button type="button" data-source="ai" aria-pressed="${!mine}">AI 资料</button>
+      </nav>
+      <div class="filters">
+        <label class="search">${icon('search',19)}<input type="search" id="library-search" autocomplete="off" spellcheck="false" autocorrect="off" aria-label="搜索姓名、身份或正文" placeholder="搜姓名或正文" value="${esc(library.query)}"></label>
+        <select id="library-type" aria-label="按资料类型筛选">${options(Object.keys(libraryTypes),library.type,libraryTypes)}</select>
+      </div>
+      <div id="library-results"></div>
+    </main>`;
+    function results() {
+      const q=library.query.trim().toLowerCase();
+      const sections={mine:[],ai:[],unknown:[]};
+      for(const entry of entries) {
+        if(mine!==(entry.source==='mine'))continue;
+        if(library.type!=='all'&&library.type!==entry.tab)continue;
+        const card=libraryCard(entry,q);
+        if(card)sections[entry.source].push(card);
+      }
+      const group=(source,title)=>{
+        const rows=sections[source];
+        if(!rows.length)return '';
+        return `<section class="library-section">
+          <h2>${title}<span class="count">${rows.length} 份</span></h2>
+          ${source==='unknown'?'<p class="hint">这些历史资料没有来源标记，请核实后使用。</p>':''}
+          ${rows.join('')}
+        </section>`;
+      };
+      const filtered=q||library.type!=='all';
+      const message=filtered?'没有符合条件的资料':mine?'还没有你记录的资料':'还没有预填资料';
+      $('#library-results').innerHTML=group('mine','我的资料')+group('ai','AI 整理')+group('unknown','来源待确认')||
+        `<div class="empty">${icon('folder',30)}<h2>${message}</h2>
+          ${filtered?button('library-clear','清除筛选'):mine?'<p>在受访者页写下采访记录或私人笔记，保存后就能在这里查看。</p>':''}
+          ${mine&&entries.some(e=>e.source!=='mine')?'<button type="button" data-source="ai" class="outline">查看预填资料</button>':''}
+        </div>`;
+    }
+    $('#library-search').oninput=e=>{library.query=e.target.value;results()};
+    $('#library-type').onchange=e=>{library.type=e.target.value;results()};
+    results();
   }
   function rosterMenu(id) {
     const p=state.people.find(row=>row.id===id);
@@ -353,22 +421,32 @@
     });
     openSheet('选题卡',`<div class="brief">${card.join('\n')||'还没有填写选题卡。'}</div>`);
   }
-  function enter(id) {
+  function openLibrary() {
+    if(typeof window.deskLibraryEntries!=='function')return notify('资料库加载失败，请重新打开采访台。',true);
     listScroll=window.scrollY;
-    choose(id);
+    library={source:'mine',query:'',type:'all',scroll:0};
+    history.pushState({library:true},'');
+    render();window.scrollTo(0,0);
+  }
+  function enter(id,page) {
+    if(library)library.scroll=window.scrollY;
+    else listScroll=window.scrollY;
+    choose(id,page);
     if(!current())return;
     history.pushState({person:true},'');
     render();window.scrollTo(0,0);
   }
   function back() {
+    if(!focusId)library=null;
     choose('');render();
-    window.scrollTo(0,listScroll);
+    window.scrollTo(0,library?.scroll??listScroll);
   }
   // Never put interview data, search text, or identifiers into a URL or browser history.
+  history.scrollRestoration='manual';
   window.addEventListener('popstate',()=>{
-    if(!focusId)return;
+    if(!focusId&&!library)return;
     if(sheet.open||busy) {
-      history.pushState({person:true},'');
+      history.pushState(focusId?{person:true}:{library:true},'');
       if(!busy)dismiss();
       return;
     }
@@ -472,14 +550,17 @@
     const d=el.dataset;
     if(d.more)return rosterMenu(d.more);
     if(d.do==='starred'||d.do==='deferred')return setRoster(d.do);
-    if(d.person)return enter(d.person);
+    if(d.person)return enter(d.person,d.page);
+    if(d.source){library.source=d.source;return renderLibrary();}
     if(d.project!==undefined){await reload(state.projects[Number(d.project)]);dismiss(true);return;}
     if(d.tab){tab=d.tab;showTab();return;}
     if(d.group!==undefined){filter=d.group;list();return;}
     if(d.fold){if(folded.has(d.fold)) folded.delete(d.fold);else folded.add(d.fold);list();return;}
     const p=current();
     switch(d.do) {
-      case 'back':if(history.state?.person) history.back();else back();break;
+      case 'back':if(history.state?.person||history.state?.library)history.back();else back();break;
+      case 'library':openLibrary();break;
+      case 'library-clear':library.query='';library.type='all';renderLibrary();break;
       case 'dismiss':dismiss();break;
       case 'projects':switcher();break;
       case 'brief':brief();break;

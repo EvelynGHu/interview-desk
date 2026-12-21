@@ -180,6 +180,11 @@ def create(root):
     for key, (name, role, category) in PEOPLE.items():
         log.append(event(10, "10:00", key, "候选", name=name, role=role))
         drafts[key] = {"cat": category, **DRAFTS[key]}
+        for field in ("research", "channel", "private", "interview"):
+            if drafts[key].get(field):
+                # The simulation treats notes as the reporter's, references as AI seeds.
+                source = "m" if field in ("private", "interview") else "a"
+                drafts[key]["origins_" + field] = source * (drafts[key][field].count("\n") + 1)
     log += [
         event(10, "14:30", "demo05", "已联系"),
         event(10, "17:20", "demo01", "邀约草拟"),

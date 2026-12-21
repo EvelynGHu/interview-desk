@@ -43,12 +43,13 @@ location.json
 *.key
 *.p12
 
-# Only generated fictional UI screenshots may be staged.
+# Only the program icon and generated fictional UI may be staged.
 *.png
 *.jpg
 *.jpeg
 *.webp
 !docs/images/overview.png
+!mobile/ui/icon.png
 !docs/example.pdf
 
 # Private pairing and local browser data

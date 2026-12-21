@@ -155,7 +155,7 @@ function review(s){
   popup(title,body,stale?'':append?'追加到'+dest:'采用并保存',stale?null:async f=>{
     if(!f.result.trim())throw new Error('建议内容为空。');
     const result=[append?old.trim():'',f.result.trim()].filter(Boolean).join('\n\n');
-    let d=await write(isProject?{op:'brief',card:result}:{op:'write',id:s.id,tab:mode,body:result});
+    let d=await write(isProject?{op:'brief',card:result}:{op:'write',id:s.id,tab:mode,body:result,fromAI:true});
     if(s.token){
       try{d=await request({op:'archive',project:d.project,rev:d.rev,token:s.token})}
       catch{adopt(d,s.id,mode);notify('建议已采用，归档前请刷新记录。');return}

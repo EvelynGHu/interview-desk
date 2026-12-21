@@ -11,8 +11,6 @@ import secrets
 import sqlite3
 import threading
 import time
-import struct
-import zlib
 from collections import OrderedDict
 from contextlib import closing
 from email.utils import formatdate
@@ -33,34 +31,16 @@ PUBLIC_FILES = {
     "phone.js": "text/javascript; charset=utf-8",
     "bridge.js": "text/javascript; charset=utf-8",
     "model.js": "text/javascript; charset=utf-8",
+    "library.js": "text/javascript; charset=utf-8",
+    "jsQR.js": "text/javascript; charset=utf-8",
+    "jsQR.LICENSE": "text/plain; charset=utf-8",
+    "manifest.webmanifest": "application/manifest+json; charset=utf-8",
     "icon.png": "image/png",
 }
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
-       "connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; "
+       "manifest-src 'self'; media-src 'self' blob:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; "
        "frame-ancestors 'none'; form-action 'none'")
 BUSY = {"ok": False, "error": "请求过多，请稍后重试。", "code": "rate"}
-
-
-def app_icon():
-    """Small generic notebook mark. No system fonts or bundled binary assets."""
-    def chunk(name, data):
-        return struct.pack(">I", len(data)) + name + data + struct.pack(">I", zlib.crc32(name + data))
-
-    def foreground(x, y):
-        border = 41 <= x < 139 and 35 <= y < 145 and not (48 <= x < 132 and 42 <= y < 138)
-        stripe = 62 <= x < 69 and 35 <= y < 145
-        lines = 83 <= x < 118 and (64 <= y < 71 or 85 <= y < 92)
-        rings = 32 <= x < 54 and (58 <= y < 65 or 88 <= y < 95 or 118 <= y < 125)
-        return border or stripe or lines or rings
-
-    paper, ink = bytes.fromhex("fffefa"), bytes.fromhex("115c50")
-    pixels = b"".join(b"\x00" + b"".join(paper if foreground(x, y) else ink for x in range(180))
-                      for y in range(180))
-    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">2I5B", 180, 180, 8, 2, 0, 0, 0))
-            + chunk(b"IDAT", zlib.compress(pixels)) + chunk(b"IEND", b""))
-
-
-ICON = app_icon()
 
 
 class Problem(Exception):
@@ -159,6 +139,8 @@ class Store:
         if owner and op in ("claim", "logout") or not owner and op in ("pair", "revoke"):
             raise unauthenticated()
         fields = {"claim": {"code"}, "write": {"rev", "blob"}}.get(op, set())
+        if op == "claim" and body.get("independent") is True:
+            fields.add("independent")
         if set(body) - (fields | {"op"}):
             raise Problem()
 
@@ -186,7 +168,9 @@ class Store:
                         or not hmac.compare_digest(digest(code), active[0])):
                     raise invalid_pair()
                 db.execute("DELETE FROM pairing")
-                db.execute("DELETE FROM devices WHERE hash=?", (session,))
+                # Home Screen may inherit Safari's cookie but not its local key.
+                if not body.get("independent"):
+                    db.execute("DELETE FROM devices WHERE hash=?", (session,))
                 token = secrets.token_urlsafe(32)
                 db.execute("INSERT INTO devices VALUES(?,?)", (digest(token), now + DEVICE_SECONDS))
                 return dict(ok=True), session_cookie(token)
@@ -379,9 +363,6 @@ class Handler(BaseHTTPRequestHandler):
         name = "index.html" if path == "/" else path.removeprefix("/")
         if name not in PUBLIC_FILES or not path.startswith("/"):
             raise Problem(404, "missing", "未找到资源。")
-        if name == "icon.png":
-            self.reply(200, ICON, PUBLIC_FILES[name])
-            return
         file = self.server.web / name
         if file.is_symlink() or not file.is_file():
             raise Problem(404, "missing", "未找到资源。")

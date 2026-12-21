@@ -270,9 +270,19 @@
       const draft = text(req, "body", tab === "interview" ? 300000 : 70000);
       if (tab === "roster") requireThat(["starred", "deferred", ""].includes(req.body), "请核对名单标记");
       requireThat(draft || req.clear === true, "清空稿件需再次确认");
+      const fields = {...r.drafts, [tab]: draft ? req.body : ""};
+      if (["interview", "research", "channel", "private"].includes(tab)) {
+        const field = "origins_" + tab;
+        if (own(req, "origins") && draft) {
+          const count = req.body.replace(/\r\n?/g, "\n").split("\n").length;
+          requireThat(typeof req.origins === "string" && req.origins.length === count && /^[mau]+$/.test(req.origins),
+            "资料来源与正文不匹配，请刷新重试");
+          fields[field] = req.origins;
+        } else if (fields[tab] !== r.drafts[tab]) delete fields[field];
+      }
       // Define a data property even if an imported Mac identifier is "__proto__".
       Object.defineProperty(p.docs, id, {
-        value: {...r.drafts, [tab]: draft ? req.body : ""}, enumerable: true, writable: true, configurable: true,
+        value: fields, enumerable: true, writable: true, configurable: true,
       });
       if (draft && event && !r.history.some(h => h.event === event)) commit(p, rows, {id, event});
     }

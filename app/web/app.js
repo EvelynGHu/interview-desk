@@ -2,6 +2,8 @@
 const $ = (s)=>document.querySelector(s);
 const esc = x=>String(x??'').replace(/[&<>"']/g,a=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[a]));
 const icons={
+ library:'M4 5h3v15H4zM10 3h3v17h-3zM15.5 6l3-.7 3 13.8-3 .7z',
+ back:'M20 12H4m7-7-7 7 7 7',
  star:'M12 2.8 15 9l6.8 1-4.9 4.8 1.1 6.7-6-3.2-6 3.2 1.1-6.7L2.2 10 9 9Z',
  later:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM8 12h8',
  restore:'M3 10a9 9 0 1 1 2 8M3 4v6h6',
@@ -90,6 +92,7 @@ async function saveWithRevision(p,base){
   return send(current.rev);
 }
 async function write(p){
+  p=window.deskLibraryWrite(p,data.people);
   const result=await saveWithRevision(p,data);
   window.queuePhoneSync?.();
   return result;
@@ -104,7 +107,7 @@ function pick(id,prefer=''){
   if(p&&rosterGroup(p)!=='deferred')collapsed.delete(rosterGroup(p));
 }
 function adopt(d,target='',prefer=''){
-  if(data?.project!==d.project){category='';collapsed.add('deferred')}
+  if(data?.project!==d.project){category='';collapsed.add('deferred');library.reset()}
   data=d;
   const found=d.people.find(p=>p.id===target)||d.people.find(p=>rosterGroup(p)==='starred')||
     d.people.find(p=>rosterGroup(p)!=='deferred')||d.people[0];
@@ -121,7 +124,7 @@ function render(){
   $('#top').innerHTML=`<div class="brand">${ic('brand',33)}采访台</div><div class="divider"></div>
     <button type="button" class="story" data-do="switch"><span>${esc(data.title||'选择选题')}</span>${ic('down')}</button>
     <div class="fill"></div><div class="tools">${b('refresh','','refresh','icon','刷新本机记录')}
-    ${data.suggestions?.length?b('inbox','建议 '+data.suggestions.length,'spark','lite'):''}${data.project?b('brief','选题卡','story'):''}${b('new','新选题','plus','lite')}</div>`;
+    ${data.suggestions?.length?b('inbox','建议 '+data.suggestions.length,'spark','lite'):''}${data.project?b('library','资料库','library','lite')+b('brief','选题卡','story'):''}${b('new','新选题','plus','lite')}</div>`;
   $('#names').innerHTML=`<div class="listTop"><h2>采访名单 <span class="count">${data.people.length}</span></h2>
     ${data.project?b('add','','plus','icon add','添加联系人'):''}</div><div class="search">${ic('search')}
     <input id="search" placeholder="搜人名、团队或渠道" type="search" value="${esc(search)}" aria-label="搜人名、团队或渠道"></div>
@@ -130,6 +133,7 @@ function render(){
   facets();list();view();
   window.mountPhone?.();
   window.mountConnect?.();
+  library.refresh();
 }
 // Roster marks only change the list. Keep the underlying interview stage and restrictions.
 function rosterGroup(p){
@@ -449,6 +453,7 @@ async function action(a,el){
   }
   if(a==='mark')closeRosterMenu();
   await saveEdit();signal();
+  if(a==='library'||a.startsWith('lib-')){library.act(a,el);return}
   if(a==='more'){openRosterMenu(el.dataset.more);return}
   if(a==='mark'){await markPerson(el);return}
   if(el.dataset.person){pick(el.dataset.person);list();view();return}
@@ -493,7 +498,16 @@ document.addEventListener('click',async e=>{
   try{await action(el.dataset.do||'',el)}catch(err){problem(err)}finally{busy=false}
 });
 document.addEventListener('keydown',e=>{
-  if(!(e.metaKey||e.ctrlKey)||modal.open)return;
+  if(modal.open||e.isComposing)return;
+  if(e.key==='Escape'&&$('#library')&&!e.defaultPrevented&&!busy){
+    if(e.target.id==='lib-search'&&e.target.value)return;
+    e.preventDefault();$('[data-do=library]').click();return;
+  }
+  if(!(e.metaKey||e.ctrlKey))return;
+  if($('#lib-search')){
+    if(e.key.toLowerCase()==='f'){e.preventDefault();$('#lib-search').focus();$('#lib-search').select()}
+    return;
+  }
   if(e.key.toLowerCase()==='s'&&$('#editor')){e.preventDefault();$('.saved').click()}
   if(e.key.toLowerCase()==='f'&&$('#search')){e.preventDefault();$('#search').focus();$('#search').select()}
 });
@@ -501,3 +515,195 @@ document.addEventListener('input',e=>{if(e.target.id==='editor')signal()});
 document.addEventListener('DOMContentLoaded',()=>reload().catch(err=>{
   $('#work').innerHTML=`<div class="empty"><h2>暂时无法读取采访工作</h2><p>${esc(err.message)}</p>${b('refresh','重试','refresh','lite')}</div>`;
 }));
+
+// A read-only view over this project's records. Only navigation state survives a
+// trip to a person's page. Rebuild the text from the latest drafts on return.
+const library=(()=>{
+  const types={all:'全部',interview:'采访',private:'私人笔记',research:'公开资料',channel:'联系渠道'};
+  const symbols={interview:'brand',private:'lock',research:'doc',channel:'next'};
+  let source,kind,query,offset,entries,expandedRows,fromEntry;
+  const panel=()=>$('#library');
+  const trigger=()=>$('[data-do=library]');
+  function reset(){
+    panel()?.remove();
+    $('main').hidden=false;
+    source='mine';kind='all';query='';offset=0;entries=[];expandedRows=new Set();fromEntry=false;
+  }
+  function updateButton(){
+    const btn=trigger();
+    if(!btn)return;
+    btn.setAttribute('aria-pressed',String(!!panel()));
+    btn.title=panel()?'返回采访台':fromEntry?'返回资料库':'选题资料库';
+    btn.innerHTML=ic('library')+(fromEntry&&!panel()?'返回资料库':'资料库');
+  }
+  function leave(jump){
+    offset=$('#lib-pages').scrollTop;
+    panel().remove();
+    $('main').hidden=false;
+    entries=[];
+    fromEntry=!!jump;
+    updateButton();
+    trigger().focus({preventScroll:true});
+  }
+  function openPerson(row){
+    const p=data.people.find(x=>x.id===row.id);
+    if(!p)return;
+    leave(true);
+    if(search||category){search='';category='';$('#search').value='';facets()}
+    pick(p.id,row.tab==='private'?'private':'research');
+    if(tab==='research')bioMode=row.tab;
+    collapsed.delete(rosterGroup(p));
+    list();view();
+    $('#groups .person.active')?.scrollIntoView({block:'nearest'});
+    $('#work .tabs .active')?.focus({preventScroll:true});
+  }
+  function show(){
+    if(typeof window.deskLibraryEntries!=='function')throw Error('资料库加载失败，请重新打开采访台。');
+    const section=document.createElement('section');
+    section.id='library';
+    section.setAttribute('aria-labelledby','lib-title');
+    section.innerHTML=`
+      <aside>
+        ${b('lib-close','返回采访台','back','lib-back')}
+        <h1 id="lib-title">选题资料库</h1>
+        <div id="lib-sources" role="group" aria-label="资料来源"></div>
+        <h3>资料类型</h3>
+        <div id="lib-types" role="group" aria-label="资料类型"></div>
+        <small>${ic('lock',13)} 仅自己查看</small>
+      </aside>
+      <div class="lib-reader">
+        <div class="lib-controls">
+          <div><h2 id="lib-heading"></h2><small id="lib-count" role="status"></small></div>
+          <div class="search">${ic('search')}
+            <input id="lib-search" type="search" autocomplete="off" spellcheck="false" maxlength="160"
+              placeholder="搜人名、机构或正文" aria-label="在当前资料页搜人名、机构或正文"></div>
+        </div>
+        <div id="lib-pages" tabindex="0" aria-labelledby="lib-heading"></div>
+      </div>`;
+    $('main').after(section);
+    $('#lib-search').value=query;
+    $('#lib-search').oninput=e=>{
+      if(e.isComposing)return;
+      query=e.target.value;filter();
+    };
+    refresh();
+    $('main').hidden=true;
+    $('#lib-pages').scrollTop=offset;
+    $('#lib-search').focus({preventScroll:true});
+  }
+  function refresh(){
+    updateButton();
+    if(!panel())return;
+    const top=$('#lib-pages').scrollTop;
+    entries=window.deskLibraryEntries(data.people);
+    const sources=[['mine','我的资料','edit'],['ai','AI 资料','spark']];
+    $('#lib-sources').innerHTML=sources.map(([key,label,icon])=>
+      `<button type="button" data-do="lib-source" data-source="${key}" aria-pressed="${source===key}">${ic(icon,17)}${label}</button>`
+    ).join('');
+    filter();
+    $('#lib-pages').scrollTop=top;
+  }
+  function highlight(text,q){
+    if(!q)return esc(text);
+    const i=text.toLowerCase().indexOf(q);
+    return i<0?esc(text):esc(text.slice(0,i))+'<mark>'+esc(text.slice(i,i+q.length))+'</mark>'+esc(text.slice(i+q.length));
+  }
+  function bodyText(excerpt,q,tab){
+    if(!['research','channel'].includes(tab))return highlight(excerpt,q);
+    return excerpt.split('\n').map(line=>{
+      const url=line.trim();
+      if(/^https:\/\/[^\s<>"]+$/.test(url)&&!url.endsWith('…')){
+        try{
+          const parsed=new URL(url);
+          if(!parsed.username&&!parsed.password){
+            const label=q&&url.toLowerCase().includes(q)?url:parsed.hostname.replace(/^www\./,'');
+            return `<button type="button" class="lib-url" data-url="${esc(url)}" title="${esc(url)}">${ic('arrow',14)}${highlight(label,q)}</button>`;
+          }
+        }catch{}
+      }
+      return highlight(line,q);
+    }).join('\n');
+  }
+  function article(row,i,q){
+    const {id,tab,body,role,name}=row;
+    const key=JSON.stringify([id,tab,row.source,i]);
+    const full=expandedRows.has(key);
+    const truncate=body.length>360;
+    const at=q?body.toLowerCase().indexOf(q):-1;
+    const start=Math.max(0,Math.min(at-80,body.length-360));
+    const excerpt=!full&&truncate?(start?'…':'')+body.slice(start,start+360)+(start+360<body.length?'…':''):body;
+    return `<article>
+      <div class="lib-meta">
+        <button type="button" data-do="lib-person" data-row="${i}" title="打开${esc(name)}的${types[tab]}">
+          <strong>${highlight(name,q)}</strong>${ic('arrow',15)}</button>
+        <small title="${esc(role)}">${highlight(role||'',q)}</small>
+        <span>${ic(symbols[tab],14)}${types[tab]}</span>
+      </div>
+      <p>${bodyText(excerpt,q,tab)}</p>
+      ${truncate?`<button type="button" class="lib-expand" data-do="lib-expand" data-item="${esc(key)}" data-row="${i}" aria-expanded="${full}">${full?'收起正文':'展开全文'}${ic('down',14)}</button>`:''}
+    </article>`;
+  }
+  function filter(){
+    const q=query.trim().toLowerCase();
+    const mine=source==='mine';
+    const ids=entries.map((_,i)=>i).filter(i=>{
+      const row=entries[i];
+      return mine===(row.source==='mine')&&(!q||[row.name,row.role,row.body].some(value=>value?.toLowerCase().includes(q)));
+    });
+    const counts={all:ids.length};
+    for(const i of ids)counts[entries[i].tab]=(counts[entries[i].tab]||0)+1;
+    $('#lib-types').innerHTML=Object.entries(types).map(([key,label])=>
+      `<button type="button" data-do="lib-kind" data-kind="${key}" aria-pressed="${kind===key}">${label}<span>${counts[key]||0}</span></button>`
+    ).join('');
+    const matched=ids.filter(i=>kind==='all'||entries[i].tab===kind);
+    $('#lib-heading').textContent=mine?'我的资料':'参考资料';
+    $('#lib-count').textContent=`${new Set(matched.map(i=>entries[i].id)).size} 位受访者 · ${matched.length} 条`;
+    let html='';
+    for(const group of mine?['mine']:['ai','unknown']){
+      const groupIds=matched.filter(i=>entries[i].source===group);
+      if(!groupIds.length)continue;
+      if(!mine)html+=group==='ai'?'<h3>AI 资料 <small>引用前请核对原文</small></h3>':
+        '<h3>来源待确认 <small>这些旧资料没有来源标记</small></h3>';
+      html+=groupIds.map(i=>article(entries[i],i,q)).join('');
+    }
+    if(!html){
+      const filtered=q||kind!=='all';
+      const other=entries.some(row=>mine!==(row.source==='mine'));
+      html=`<div class="empty">${ic(filtered?'search':'library',32)}
+        <h2>${filtered?'没有符合条件的资料':mine?'还没有自己的记录':'还没有参考资料'}</h2>
+        ${!filtered&&mine?'<p>在受访者页面添加采访记录、私人笔记或资料后，就可以在这里一起查看。</p>':''}
+        <div class="tools">${filtered?b('lib-clear','清除筛选','','lite'):''}
+         ${other?b('lib-other',mine?'查看参考资料':'查看我的资料','right','lite'):''}</div>
+      </div>`;
+    }
+    $('#lib-pages').innerHTML=html;
+    $('#lib-pages').scrollTop=0;
+  }
+  function act(a,el){
+    if(isDirty())throw Error('还有文字正在保存，请稍后再打开资料库。');
+    if(a==='library'||a==='lib-close'){if(panel())leave(false);else show();return}
+    if(!panel()||!el.isConnected)return;
+    if(a==='lib-person'){openPerson(entries[el.dataset.row]);return}
+    if(a==='lib-expand'){
+      const key=el.dataset.item,i=+el.dataset.row;
+      if(expandedRows.has(key))expandedRows.delete(key);else expandedRows.add(key);
+      const item=el.closest('article');
+      item.outerHTML=article(entries[i],i,query.trim().toLowerCase());
+      const next=$('#lib-pages .lib-expand[data-row="'+i+'"]');
+      next.focus({preventScroll:true});
+      if(next.getBoundingClientRect().top<$('#lib-pages').getBoundingClientRect().top)next.scrollIntoView({block:'nearest'});
+      return;
+    }
+    if(a==='lib-source'||a==='lib-other'){
+      source=el.dataset.source||(source==='mine'?'ai':'mine');
+      $('#lib-sources').querySelectorAll('button').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.source===source)));
+      kind='all';
+    }else if(a==='lib-kind')kind=el.dataset.kind;
+    else if(a==='lib-clear'){kind='all';query='';$('#lib-search').value=''}
+    filter();
+    if(a==='lib-kind')$('#lib-types [aria-pressed=true]').focus({preventScroll:true});
+    if(a==='lib-other'||a==='lib-clear')$('#lib-search').focus({preventScroll:true});
+  }
+  reset();
+  return {act,refresh,reset};
+})();

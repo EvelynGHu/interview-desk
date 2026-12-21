@@ -76,7 +76,7 @@
         if(!inView(s)||person()!==p) throw Error('当前资料已变化，请返回对话重新核对。');
         const body=(old?old+'\n\n':'')+engines[t.provider]+' 整理 · 待核实\n'+f.result.trim();
         if(body.length>70000) throw Error('追加后公开资料超过七万字，请缩短内容。');
-        const d=await write({op:'write',id:p.id,tab:'research',body});
+        const d=await write({op:'write',id:p.id,tab:'research',body,fromAI:true});
         t.saved=true;
         bioMode='research';
         adopt(d,p.id,'chat');
