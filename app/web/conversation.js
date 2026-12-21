@@ -100,10 +100,10 @@
     if(!inView(s))return;
     const active=running?.session===s;
     const log=$('#chat-log');
-    log.innerHTML=s.turns.length?s.turns.map(answer).join(''):
-      `<section class="chat-start"><h3>从这位受访者问起</h3>
-        <p>结合《${esc(data.title)}》和${esc(p.name)}的资料提问，也可以粘贴一段材料，请助手帮你核对或整理。</p>
-        <div>${prompts.map(([q],i)=>`<button type="button" class="lite" data-question="${i}">${q}${i===2?ic('search',13):''}</button>`).join('')}</div></section>`;
+    $('#chat-history-tools').hidden=!s.turns.length;
+    log.classList.toggle('chat-empty',!s.turns.length&&!active);
+    log.innerHTML=s.turns.length?s.turns.map(answer).join(''):active?'':
+      `<div class="chat-start" role="group" aria-label="快捷问题">${prompts.map(([q],i)=>`<button type="button" class="lite" data-question="${i}">${q}${i===2?ic('search',13):''}</button>`).join('')}</div>`;
     if(active)log.insertAdjacentHTML('beforeend',`<div class="chat-wait" role="status"><span class="spin"></span>${engines[s.provider]} 正在${s.search?'查询公开网页':'整理回答'}…</div>`);
     const input=$('#chat-input');
     input.value=s.draft;input.readOnly=active;
@@ -114,9 +114,9 @@
     $('#chat-search').checked=s.search;
     $('#chat-provider').value=s.provider;
     $('#chat-provider').disabled=active;
-    $('#chat-clear').disabled=active||!(s.turns.length||s.draft);
+    $('#chat-clear').disabled=active;
     $('#chat-preview').disabled=active;
-    $('#deep-mode').disabled=active;
+    $('#chat-to-deep').disabled=active;
     log.querySelectorAll('[data-question],[data-append]').forEach(el=>{if(active)el.disabled=true});
     disclosure(s,p);
     if(showLast) {
@@ -156,14 +156,20 @@
     if(window.deskResearch.transfer(p,s.draft))s.draft='';
     s.deep=true;
     page(s,p);signal();
+    $('#deep-question').focus();
   }
 
   function page(s,p) {
     if(s.deep){
-      window.deskResearch.show(p,()=>{s.deep=false;page(s,p);signal()});
+      window.deskResearch.show(p,research=>{
+        if(!s.draft){s.draft=research.draft;research.draft=''}
+        s.deep=false;s.focus=true;
+        page(s,p);signal();
+        if(research.pages.length)notify('截图留在深度研究中，快速问答只使用文字。');
+      });
       return;
     }
-    $('#draft').innerHTML=`<div class="chat-head">${window.deskResearch.modes(false)}<small>仅本窗口</small><button id="chat-clear" type="button">清空对话</button></div>
+    $('#draft').innerHTML=`<div id="chat-history-tools" class="chat-head" hidden><span>仅本窗口</span><button id="chat-clear" type="button">清空对话</button></div>
       <div id="chat-log" role="log" aria-label="与助手的对话"></div>`;
     $('#bar').innerHTML=`<section id="chat-compose">
       <p id="chat-error" role="alert"></p>
@@ -171,14 +177,16 @@
       <div class="chat-actions">
         <select id="chat-provider" aria-label="选择助手">${opts(Object.keys(engines),s.provider,engines)}</select>
         <label title="仅 Codex 可用"><input type="checkbox" id="chat-search">检索网页</label>
-        <div class="fill"></div>
+        <button type="button" id="chat-to-deep" class="mode-switch">${ic('spark',15)}切换到深度研究</button>
+      </div>
+      <div class="chat-footer">
+        <div class="chat-scope"><span id="chat-scope"></span><button type="button" id="chat-preview">查看提交内容</button></div>
         <button type="button" id="chat-submit" class="main" title="按 ⌘ 或 Ctrl 加回车提问">${ic('next',14)}向 AI 提问</button>
         <button type="button" id="chat-stop" class="lite" hidden>停止</button>
       </div>
-      <div class="chat-scope"><span id="chat-scope"></span><button type="button" id="chat-preview">查看提交内容</button></div>
     </section>`;
     const input=$('#chat-input');
-    input.oninput=()=>{s.draft=input.value;$('#chat-clear').disabled=!(s.draft||s.turns.length);signal()};
+    input.oninput=()=>{s.draft=input.value;signal()};
     input.onkeydown=e=>{
       if((e.metaKey||e.ctrlKey)&&e.key==='Enter'&&!e.isComposing&&!input.readOnly){
         e.preventDefault();$('#chat-submit').click();
@@ -202,7 +210,7 @@
       if(!button||button.dataset.url||button.disabled)return;
       e.stopPropagation();
       if(busy||modal.open||!inView(s))return;
-      if(button.id==='deep-mode'){enterDeep(s,p);return}
+      if(button.id==='chat-to-deep'){enterDeep(s,p);return}
       if(button.id==='chat-submit'){
         ask(s,p).catch(err=>{$('#chat-error').textContent=err.message});
       } else if(button.id==='chat-stop'&&running?.session===s){

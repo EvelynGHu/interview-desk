@@ -6,16 +6,15 @@
 #chat-short::placeholder,#chat-input::placeholder{color:var(--muted)}
 #chat-short+svg{position:absolute;right:10px;top:calc(50% - 8px);color:var(--pine);pointer-events:none}
 .chat-head,.chat-actions,.chat-tools,.chat-scope,.chat-wait{display:flex;align-items:center;gap:10px}
-.chat-head,.chat-scope{justify-content:space-between;font-size:12px;color:var(--muted)}
-.chat-head{padding:14px 0 8px}
+.chat-head,.chat-scope{font-size:12px;color:var(--muted)}
+.chat-head{padding:12px 0 4px;justify-content:flex-end}
 .chat-head button,.chat-scope button,.chat-tools button{color:var(--pine)}
 .chat-head button:hover,.chat-scope button:hover,.chat-tools button:hover{text-decoration:underline}
-#chat-log{flex:1;min-height:165px;position:relative;overflow:auto;overflow-wrap:anywhere;padding-right:10px;margin-right:-10px}
-.chat-start{padding:clamp(14px,6vh,70px) 0 16px}
-.chat-start h3{font-size:18px;font-weight:640}
-.chat-start p{margin:8px 0 20px;line-height:1.8;color:var(--muted)}
-.chat-start div{display:flex;flex-wrap:wrap;gap:9px}
-.chat-start button{font-weight:500;color:var(--pine)}
+#chat-log,#deep-log{flex:1;min-height:148px;position:relative;overflow:auto;overflow-wrap:anywhere;padding-right:8px;margin-right:-8px}
+#draft .chat-empty{display:flex;align-items:flex-end;min-height:56px}
+.chat-start{display:flex;gap:8px;width:100%;overflow-x:auto;overscroll-behavior-x:contain;scroll-snap-type:x proximity;scrollbar-width:thin;padding:5px 0}
+.chat-start button{flex:none;scroll-snap-align:start;font-size:13px;height:32px;padding:0 11px;border-radius:16px;font-weight:500;color:var(--pine)}
+.chat-start button:focus-visible{outline-offset:-2px}
 .chat-turn{padding:14px 0 10px}
 .chat-turn p{line-height:1.85;white-space:pre-wrap}
 .chat-turn .chat-question{width:fit-content;max-width:88%;margin:0 0 19px auto;background:var(--mint);border-radius:13px 13px 3px 13px;color:var(--pine);padding:8px 14px}
@@ -26,27 +25,25 @@
 .chat-wait{padding:15px 0;color:var(--pine)}
 #chat-compose{margin:10px 0 16px}
 #chat-input{border-bottom:0;display:block;padding:10px 13px;border-radius:10px 10px 0 0;line-height:1.6}
-.chat-actions{background:white;border:1px solid #d6ddd5;border-top:0;border-radius:0 0 10px 10px;padding:2px 10px 10px}
+.chat-actions{background:white;border:1px solid #d6ddd5;border-top:0;border-radius:0 0 10px 10px;padding:2px 10px 6px;flex-wrap:wrap}
 #chat-input:focus+.chat-actions{border-color:var(--pine)}
 .chat-actions select{width:auto;max-width:130px;background:var(--side);font-size:13px;padding:5px 6px}
 .chat-actions label{display:flex;align-items:center;gap:6px;font-size:13px;white-space:nowrap}
 .chat-actions input{width:15px;height:15px;accent-color:var(--pine);margin:0}
 .chat-actions button{height:33px;font-size:13px}
-.chat-scope{margin-top:7px}
+.chat-actions .mode-switch{margin-left:auto;gap:4px;color:var(--pine);font-weight:550;padding:0 5px;border-radius:7px}
+.chat-actions .mode-switch:not(:disabled):hover{background:var(--mint)}
+.chat-footer{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:7px}
+.chat-footer>button{flex:none;padding:6px 12px}
+.chat-scope{flex-wrap:wrap;justify-content:flex-start;gap:2px 10px}
 #chat-error:not(:empty){font-size:13px;color:#aa452b;margin:5px 0 10px}
 @media(max-width:1060px){.tabs{gap:12px;flex-wrap:wrap}.chat-actions{gap:7px}.chat-actions select{max-width:110px}.chat-actions button{padding:0 10px}}
-@media(max-height:700px){.chat-mini{margin-top:15px}.chat-start{padding-top:8px}.chat-start p{margin:5px 0 11px}.chat-head{padding-top:9px}#chat-input{height:65px}#chat-compose{margin:8px 0 11px}}
+@media(max-height:700px){.chat-mini{margin-top:15px}.chat-head{padding-top:9px}#chat-input{height:65px}#chat-compose{margin:8px 0 11px}}
 
 /* The research controls live alongside the existing editor and share its theme. */
 #research-now{margin-left:auto;color:var(--pine);font-size:12px;font-weight:500;gap:2px}
-.research-modes,.deep-actions,.deep-footer,.deep-result,#deep-list{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
-.research-modes{gap:2px;background:var(--side);border:1px solid var(--line);padding:3px;border-radius:10px}
-.research-modes button{font-size:13px;color:var(--muted);padding:5px 10px;gap:4px;border-radius:7px}
-.research-modes button[aria-pressed=true]{color:var(--pine);background:var(--paper);box-shadow:0 1px 4px #12382312;font-weight:620}
-.research-modes button:hover:not(:disabled){text-decoration:none;background:var(--mint)}
-.deep-actions small,.deep-footer small,.deep-field small{font-size:12px;font-weight:400;color:var(--muted)}
-#deep-log{flex:1;min-height:148px;position:relative;overflow:auto;overflow-wrap:anywhere;padding-right:8px;margin-right:-8px}
-#deep-log .deep-intro{padding-top:clamp(12px,4vh,42px)}
+.deep-footer,.deep-result,#deep-list{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.deep-footer small,.deep-field small{font-size:12px;font-weight:400;color:var(--muted)}
 .deep-past,.deep-sections{padding:10px 0;border-bottom:1px solid var(--line);font-size:13px;margin-bottom:8px}
 .deep-past>summary,.deep-sections>summary{cursor:pointer;color:var(--pine);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .deep-sections h4{margin:16px 0 6px;color:var(--pine)}
@@ -76,6 +73,6 @@
 dialog:has(.deep-field) .actions,dialog:has(#deep-length) .actions{position:sticky;bottom:-24px;background:var(--paper);padding:12px 0;border-top:1px solid var(--line);z-index:1}
 #deep-file[hidden],#deep-go[hidden],#deep-stop[hidden],#deep-retry[hidden],#deep-notes[hidden],dialog label[hidden]{display:none!important}
 @media(max-height:730px){#deep-question{height:64px}.deep-footer{margin-top:5px}#deep-compose{margin:5px 0 9px}dialog:has(.deep-field) .actions,dialog:has(#deep-length) .actions{bottom:-16px}}
-@media(max-width:1100px){.chat-head{flex-wrap:wrap}.deep-actions small,.chat-head>small{display:none}#deep-tools{gap:10px}.research-modes button{padding:4px 7px}}
+@media(max-width:1100px){#deep-tools{gap:10px}}
 .deep-link-tip{margin:10px 0;background:var(--mint);padding:9px 12px;border-radius:9px;font-size:13px;color:var(--pine);display:flex;align-items:center;flex-wrap:wrap;gap:8px;justify-content:space-between}
 .deep-link-tip button{padding:6px 10px;font-size:13px}

@@ -7,9 +7,6 @@
   const button=(id,text,icon='',cls='')=>`<button type="button" id="${id}" class="${cls}">${icon?ic(icon,15):''}${esc(text)}</button>`;
   const links=/https:\/\/[^\s<>"'（）【】「」。，！？、；：)\]]+/gi;
   const imageURL=raw=>'data:image/jpeg;base64,'+raw;
-  const modes=deep=>`<div class="research-modes" role="group" aria-label="回答方式">
-    <button type="button" id="quick-mode" aria-pressed="${!deep}">快速问答</button>
-    <button type="button" id="deep-mode" aria-pressed="${deep}">${ic('spark',14)}深度研究</button></div>`;
   const isDraft=key=>key==='invite'||key==='outline';
   let active=null;
   const keyOf=p=>JSON.stringify([data.project,p.id,p.name]);
@@ -280,6 +277,8 @@
     if(!here(s))return;
     const log=$('#deep-log'), current=active?.s===s, last=s.turns.length-1;
     const locked=!!(current||s.reading||s.saving||s.loading);
+    $('#deep-history-tools').hidden=!s.turns.length&&!s.unwritten;
+    log.classList.toggle('chat-empty',!s.turns.length&&!current);
     $('#deep-status').textContent=s.loading?'正在读取…':s.saving?'保存中…':s.unwritten?'历史未保存':'本机历史 · '+s.turns.length;
     $('#deep-clear').disabled=locked||!s.turns.length;
     $('#deep-question').value=s.draft;
@@ -288,15 +287,13 @@
     $('#deep-go').hidden=current;
     $('#deep-stop').hidden=!current;
     $('#deep-go').disabled=locked||s.blocked||s.unwritten;
-    $('#quick-mode').disabled=locked;
     $('#deep-retry').hidden=!s.blocked&&!s.unwritten;
     $('#deep-retry').disabled=locked;
     $('#deep-list').innerHTML=s.pages.map((v,i)=>`<button type="button" data-remove="${i}" title="移除图 ${i+1} · ${esc(v.title)}" aria-label="移除图 ${i+1}"><img alt="" src="${imageURL(v.images[0])}"><span>${i+1} ×</span></button>`).join('');
     log.innerHTML=s.turns.length?s.turns.map((t,i)=>i===last?report(t,i):
       `<details class="deep-past"><summary>${esc(t.question.slice(0,100))}</summary>${report(t,i)}</details>`).join(''):
-      `<div class="chat-start deep-intro"><h3>研究${esc(s.name)}，从哪些线索开始？</h3>
-        <p>查找公开报道，交叉核对时间线和采访价值。要读小红书等图文帖，先点「打开网页」${desktop?'，再添加截图':'选取页面'}。研究完成后，由你决定写入哪些栏目。</p>
-        <div>${button('deep-example','核对时间线与争议','','lite')}${button('deep-plan','准备约访和访纲','','lite')}</div></div>`;
+      current?'':`<div class="chat-start" role="group" aria-label="研究建议">
+        ${button('deep-example','核对时间线与争议','','lite')}${button('deep-plan','准备约访和访纲','','lite')}</div>`;
     if(current)log.insertAdjacentHTML('beforeend','<div class="chat-wait" role="status"><span class="spin"></span>Codex 正在核对资料并整理分栏建议…</div>');
     for(const el of document.querySelectorAll('#deep-tools button,#deep-list button,#deep-log button'))el.disabled=locked;
     if(current)log.scrollTop=log.scrollHeight;
@@ -304,18 +301,18 @@
   }
   function show(p,quick){
     const s=getSession(p);
-    $('#draft').innerHTML=`<div class="chat-head">${modes(true)}
-      <div class="deep-actions"><small id="deep-status"></small>${button('deep-clear','清空历史')}</div></div>
+    $('#draft').innerHTML=`<div id="deep-history-tools" class="chat-head" hidden><span id="deep-status"></span>${button('deep-clear','清空历史')}</div>
       <div id="deep-log" aria-label="研究历史"></div>`;
     const capture=desktop&&navigator.mediaDevices?.getDisplayMedia;
     $('#bar').innerHTML=`<section id="deep-compose">
       <p id="deep-error" role="alert"></p>${button('deep-retry','重试','','lite')}
       <div id="deep-list"></div>
-      <textarea id="deep-question" rows="3" maxlength="16000" aria-label="深度研究问题" placeholder="粘贴链接或输入问题，说明最想核实什么…"></textarea>
+      <textarea id="deep-question" rows="3" maxlength="30000" aria-label="深度研究问题" placeholder="粘贴链接或输入问题，说明最想核实什么…"></textarea>
       <div class="chat-actions" id="deep-tools">${button('deep-web','打开网页','arrow')}
       ${capture?button('deep-tab','截取标签页'):''}${button('deep-files','加截图','plus')}
       <input type="file" id="deep-file" accept="image/jpeg,image/png,image/webp" multiple hidden>
-      <div class="fill"></div></div><div class="deep-footer"><small>Codex · 联网检索 · 提交前可核对</small>
+      ${button('deep-to-chat','切换到快速问答','spark','mode-switch')}</div>
+      <div class="deep-footer"><small>Codex · 联网检索 · 提交前可核对</small>
       ${button('deep-go','预览并研究','search','main')}${button('deep-stop','停止','','lite')}</div></section>`;
     const q=$('#deep-question');
     q.oninput=()=>{s.draft=q.value;signal()};
@@ -333,7 +330,7 @@
       e.stopPropagation();
       if(!here(s)||busy||modal.open)return;
       try{
-        if(el.id==='quick-mode')return quick();
+        if(el.id==='deep-to-chat')return quick(s);
         if(el.id==='deep-stop'&&active?.s===s){
           active.cancelled=true;
           if(active.sent)request({op:'cancelAsk'}).catch(()=>{});
@@ -371,6 +368,6 @@
     $('#draft').onclick=$('#deep-compose').onclick=handle;
     paint(s);
   }
-  window.deskResearch={modes,show,running:()=>!!active,dirty:()=>[...sessions.values()].some(s=>s.draft.trim()||s.pages.length||s.unwritten||s.saving),
+  window.deskResearch={show,running:()=>!!active,dirty:()=>[...sessions.values()].some(s=>s.draft.trim()||s.pages.length||s.unwritten||s.saving),
     transfer(p,text){const s=getSession(p);if(s.draft||!text)return false;s.draft=text;return true}};
 })();
