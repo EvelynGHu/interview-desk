@@ -23,13 +23,15 @@ APP_ID = "org.interviewdesk.local"
 SKILL_FILES = (
     "SKILL.md", "agents/openai.yaml", "references/harness.md", "references/operations.md",
     "references/outreach.md", "references/reporting.md", "scripts/assistant.py",
-    "scripts/desk.py", "scripts/harness.py", "scripts/interview_mcp.py", "scripts/selftest.py",
+    "scripts/desk.py", "scripts/desk_lock.py", "scripts/harness.py", "scripts/interview_mcp.py", "scripts/selftest.py",
 )
 APP_FILES = tuple("Contents/" + item for item in (
     "Info.plist", "MacOS/InterviewDesk", "_CodeSignature/CodeResources", "Resources/Desk.icns",
-    "Resources/scripts/assistant.py", "Resources/scripts/desk.py", "Resources/scripts/harness.py",
+    "Resources/scripts/assistant.py", "Resources/scripts/desk.py", "Resources/scripts/desk_lock.py", "Resources/scripts/harness.py",
     "Resources/web/index.html", "Resources/web/app.js", "Resources/web/deskplus.js",
     "Resources/web/style.css",
+    "Helpers/DeskSeal", "Resources/phone/sync.py", "Resources/phone/init.py",
+    "Resources/phone/snapshots.py", "Resources/web/phone-panel.js", "Resources/web/phone-panel.css",
 ))
 
 
@@ -42,9 +44,16 @@ def local_path(path):
             raise ValueError(f"为保护已有文件，已跳过符号链接 {current}")
 
 
-def receipt(kind, folder):
+def receipt(kind, folder, previous=None):
     """Identify a complete installation without opening any unrelated files."""
     files = APP_FILES if kind == "app" else SKILL_FILES
+    # Earlier releases had no phone module or Windows lock helper.
+    if previous is not None:
+        legacy = tuple(name for name in files if not name.endswith("desk_lock.py") and
+                       not name.startswith(("Contents/Helpers/", "Contents/Resources/phone/",
+                                            "Contents/Resources/web/phone-panel.")))
+        if isinstance(previous, dict) and set(previous) == set(legacy):
+            files = legacy
     expected = {Path(name) for name in files}
     expected.update(parent for name in files for parent in Path(name).parents)
     for path in folder.rglob("*"):
@@ -81,7 +90,7 @@ def inspect(kind):
     if (not isinstance(previous, dict) or previous.get("installer") != APP_ID
             or previous.get("kind") != kind):
         raise ValueError(f"无法确认安装来源，已保留 {target}。{tip}")
-    if previous != receipt(kind, target):
+    if previous != receipt(kind, target, previous.get("files")):
         raise ValueError(f"已有本地修改，已保留 {target}。{tip}")
     return True
 

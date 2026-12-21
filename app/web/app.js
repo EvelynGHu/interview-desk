@@ -42,12 +42,55 @@ async function request(payload){
   if(!res?.ok)throw new Error(res?.error||'本机未返回操作结果，请刷新进度。');
   return res;
 }
-async function write(p){return request({project:data?.project,rev:data?.rev,...p})}
+async function saveWithRevision(p,base){
+  const send=rev=>request({project:base?.project,rev,...p});
+  try{return await send(base?.rev)}
+  catch(err){
+    // Rebase only an explicit revision rejection. Never repeat an ambiguous write.
+    if(!base?.project||!err.message.startsWith('已有更新。')||!['record','undoPhase','write','add','brief'].includes(p.op))throw err;
+  }
+  const current=await request({op:'state',project:base.project});
+  const before=id=>base.people.find(x=>x.id===id);
+  const after=id=>current.people.find(x=>x.id===id);
+  const stable=id=>{
+    const a=before(id),b=after(id);
+    return a&&b&&a.name===b.name&&a.role===b.role&&a.via===b.via&&
+      a.stop===b.stop&&a.pending===b.pending&&JSON.stringify(a.history)===JSON.stringify(b.history);
+  };
+  const a=before(p.id),b=after(p.id);
+  if(p.op==='brief'&&base.card!==current.card)throw Error('选题卡有新修改。请保留当前文字，再刷新查看。');
+  if(p.op==='write'){
+    if(!a||!b||a.name!==b.name||a.stop!==b.stop||a.pending!==b.pending)throw Error('受访者状态有变化。请先保留当前文字，刷新后核对。');
+    if((b.drafts[p.tab]||'')===p.body)return current;
+    if(a.drafts[p.tab]!==b.drafts[p.tab])throw Error('同一份文字已在别处修改。当前输入仍保留，请先复制，再刷新核对。');
+  }
+  if(p.op==='undoPhase'&&!stable(p.id))throw Error('此人的进展已变化。请刷新后重新选择要撤回的记录。');
+  if(p.op==='record'){
+    if(!a||!b||a.name!==b.name)throw Error('请先核实受访者。');
+    const last=b.history.at(-1);
+    if(!stable(p.id)&&last?.event===p.event&&['via','when','note','next'].every(k=>(p[k]||'').trim()===last[k])&&!sent[p.event])return current;
+    if(!stable(p.id)||(p.intermediary&&!stable(p.intermediary))){
+      if(b.stop||b.pending||critical.includes(p.event)||p.intermediary)
+        throw Error('此人的进度刚更新为「'+b.label+'」。为避免重复操作，请保留备注并刷新核对。');
+      if(!confirm(b.name+' 的最新记录是「'+last.event+'」。仍要追加「'+p.event+'」吗？取消会保留表单。'))
+        throw Error('尚未记入，已保留当前表单。');
+    }
+    const field=p.event==='访纲已发'?'outline':p.event==='邀约已发'?'invite':'';
+    if(field&&a.drafts[field]!==b.drafts[field])throw Error('对外稿件已变化，请先核实发出的版本。');
+  }
+  return send(current.rev);
+}
+async function write(p){
+  const result=await saveWithRevision(p,data);
+  window.queuePhoneSync?.();
+  return result;
+}
 function pick(id,prefer=''){
   if(who!==id)bioMode="research";
   who=id;editingBio=false;
   const p=person();
   tab=p?.stop?(prefer==='research'?'research':'private'):(prefer||p?.tab||'invite');
+  if(!prefer&&tab==='research'&&p?.label==='初访已完成')bioMode='interview';
   if(p?.stop)expanded=true;
   if(p)collapsed.delete(p.group);
 }
@@ -58,9 +101,11 @@ function adopt(d,target='',prefer=''){
   pick(found?.id||'',found?.id===target?prefer:'');
   render();
 }
-async function reload(project='',keep=true){
+async function reload(project='',keep=true,guard=null){
   const d=await request({op:'state',project});
+  if(guard&&!guard())return false;
   adopt(d,keep?who:'',keep?tab:'');
+  return true;
 }
 function render(){
   $('#top').innerHTML=`<div class="brand">${ic('brand',33)}采访台</div><div class="divider"></div>
@@ -73,6 +118,7 @@ function render(){
     <div id="facets"></div><div id="groups"></div>${data.links.length?`<div class="recfoot">${data.links.slice(0,3).map(l=>doc(l.label.includes('通讯录')?'约访通讯录':l.label.includes('采访准备')?'采访准备稿':l.label,l.url)).join('')}</div>`:''}`;
   $('#search').oninput=e=>{search=e.target.value;list()};
   facets();list();view();
+  window.mountPhone?.();
 }
 function list(){
   const q=search.trim().toLowerCase();
@@ -156,17 +202,30 @@ function timeline(p,all=false){
   return `<div class="logList">${(all?records:records.slice(0,3)).map(h=>`<div class="logline"><div class="row"><span>${esc(h.event)}${h.via?' · '+esc(h.via):''}</span><time>${esc(h.logged.slice(5,10).replace('-','/'))}${all?' '+esc(h.logged.slice(11,16)):''}</time></div>
     ${h.note||h.when||h.next?`<p>${esc([h.when,h.note,all&&h.next?'下一步 · '+h.next:''].filter(Boolean).join('　'))}</p>`:''}</div>`).join('')}</div>`;
 }
+function quickEvent(p,invite){
+  if(p.stop)return p.stop==='暂停'?'恢复':'';
+  if(p.pending||p.group==='pool')return '';
+  if(p.asked&&p.outline!=='已发')return '访纲已发';
+  if(p.time)return p.phase?'已完成':'初访已完成';
+  if(p.label==='初访已完成')return '准备追访';
+  if(p.label==='准备追访')return '时间已约';
+  if(p.group==='wait')return '收到回复';
+  if(p.group==='ref')return '备注';
+  if(p.reply)return ['同意采访','另约时间'].includes(p.reply)?'时间已约':'备注';
+  return invite==='有草稿'?'邀约已发':'已联系';
+}
 function context(){
   const p=person();if(!p)return;
   const row=(k,v,blank='未确认',confirmed=false)=>`<div><dt>${k}</dt><dd class="${!v?'off':confirmed?'yes':''}">${esc(v||blank)}</dd></div>`;
   const invite=p.invite==='已发'?(p.follow?'已发 · 已跟进':'已发'):p.invite==='已请代转'?'已请代转':(p.invite.includes('草稿')||p.drafts.invite)?'有草稿':'';
   const prompt=p.next&&p.history.at(-1)?.next&&!p.pending&&!p.stop?p.next:p.task;
-  const quick=p.group==='pool'?'':p.stop?(p.stop==='暂停'?'恢复':''):p.pending?'':p.asked&&p.outline!=='已发'?'访纲已发':p.time?'已完成':p.group==='wait'?'收到回复':p.group==='ref'?'备注':p.reply?'同意采访'===p.reply||p.reply==='另约时间'?'时间已约':'备注':invite==='有草稿'?'邀约已发':'已联系';
-  const names={'邀约已发':'我已发出邀约','访纲已发':'我已发出访纲','收到回复':'记录回复','时间已约':'登记采访时间','备注':'补充备注','恢复':'恢复跟进','已完成':'记录已完成','已联系':'记录已联系'};
+  const quick=quickEvent(p,invite);
+  const names={'邀约已发':'我已发出邀约','访纲已发':'我已发出访纲','收到回复':'记录回复','时间已约':p.phase?'登记追访时间':'登记采访时间','初访已完成':'初访已完成','准备追访':'准备追访','备注':'补充备注','恢复':'恢复跟进','已完成':'记录已完成','已联系':'记录已联系'};
   $('#context').innerHTML=`<div class="action" data-group="${p.group}"><h3>${ic('next',16)}${p.stop?esc(p.stop):'下一步'}</h3>
     <p>${esc(prompt)}</p>${p.group==='pool'?b('channels','查看联系渠道','arrow','lite'):quick?b('quick-'+quick,names[quick],'','lite'):''}</div>
-    <section class="sec"><h3>约访进度</h3><dl class="meter">${row('邀约',invite,'未登记',p.invite==='已发')}${row('回复',p.reply,'未确认',!!p.reply&&p.reply!=='拒访')}${row('访纲',p.outline||(p.drafts.outline?'草稿':''),'未准备',p.outline==='已发')}${row('时间',p.time,'未约定',!!p.time)}</dl></section>
-    <section class="sec timeline"><div class="row"><h3>最近记录</h3><div class="fill"></div>${b('history','全部 '+p.history.length,'right','')}</div>${timeline(p)}</section>`;
+    <section class="sec"><h3>约访进度</h3><dl class="meter">${row('邀约',invite,'未登记',p.invite==='已发')}${p.phase?row('阶段',p.label,'',!p.stop):''}${!p.phase||p.reply?row('回复',p.reply,'未确认',!!p.reply&&p.reply!=='拒访'):''}${row('访纲',p.outline||(p.drafts.outline?'草稿':''),'未准备',p.outline==='已发')}${row(p.phase?'追访时间':'时间',p.time,'未约定',!!p.time)}</dl></section>
+    <section class="sec timeline"><div class="row"><h3>最近记录</h3><div class="fill"></div>${b('history','全部 '+p.history.length,'right','')}</div>${timeline(p)}
+      ${p.phase&&!p.stop&&!p.pending?b('undoPhase','撤回误记「'+p.phase+'」','','lite'):''}</section>`;
 }
 
 let dirtySent=false;
@@ -221,7 +280,7 @@ function openAdd(){
 }
 function record(prefer=''){
   const p=person();
-  const events=['收到回复','索要访纲','同意采访','时间已约','另约时间','已加好友','已联系','邀约已发','访纲已发','跟进已发','已请代转','代转结束','备注','暂停','拒访','已完成','恢复','已核未发'].filter(ev=>{
+  const events=['收到回复','索要访纲','同意采访','时间已约','另约时间','初访已完成','准备追访','已加好友','已联系','邀约已发','访纲已发','跟进已发','已请代转','代转结束','备注','暂停','拒访','已完成','恢复','已核未发'].filter(ev=>{
     if(ev==='备注')return true;
     if(ev==='恢复')return p.stop==='暂停';
     if(ev==='已核未发')return !!p.pending;
@@ -245,6 +304,8 @@ function record(prefer=''){
     const ev=type.value, peers=data.people.filter(r=>r.id!==p.id&&!r.checks['代转']);
     const extra=ev==='时间已约'?field('双方确认的时间','when','请写明日期、时区和时刻',true):
       ev==='已请代转'?select('代转人','intermediary',peers.map(r=>r.id),'',Object.fromEntries(peers.map(r=>[r.id,r.name]))):
+      ev==='初访已完成'?'<p class="hint">保留初访时间和记录，仍可继续追访。</p>':
+      ev==='准备追访'?'<p class="hint">可在下方记下要补问的问题，追访时间另行登记。</p>':
       ev==='索要访纲'?'<p class="hint">只记为想看访纲，保留实际采访意向和时间。</p>':'';
     $('#extra').innerHTML=extra;
     $('#later').hidden=closed.includes(ev)||!!p.stop;
@@ -279,6 +340,13 @@ async function action(a,el){
     dismiss(true);search='';expanded=false;adopt(d);return;
   }
   switch(a){
+    case 'undoPhase':{
+      const p=person();
+      if(!p.phase||p.stop||p.pending)return;
+      if(!confirm('撤回「'+p.name+'」的「'+p.phase+'」？其他进展和工作稿都会保留。'))return;
+      adopt(await write({op:'undoPhase',id:p.id}),p.id);
+      notify('已撤回误记，其他进展已保留');break;
+    }
     case 'save':notify('已存到本机');break;
     case 'refresh':await reload(data.project);notify('已读取最新记录');break;
     case 'switch':popup('切换选题',data.projects.map((name,n)=>b('proj-'+n,name,data.project===name?'check':'story','entry')).join('')+b('new','新选题','plus','entry'));break;

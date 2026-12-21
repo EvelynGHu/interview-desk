@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Small local controller over desk.py. Accepts one JSON request, no network or sending."""
-import fcntl
+from desk_lock import project_lock
 import hashlib
 import json
 import os
@@ -10,13 +10,13 @@ from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
 
-from desk import apply, save, check, SENT, STOP
+from desk import apply, save, check, SENT, STOP, PHASES
 
 BODY = ("invite", "outline", "private", "research", "channel", "interview")
 LOG, TEXT, CARD = "进度.json", "工作稿.json", "选题卡.md"
-EDIT = ("new", "add", "record", "write", "brief", "archive")
+EDIT = ("new", "add", "record", "write", "brief", "archive", "undoPhase")
 BRIDGE_EVENTS = {"已加好友", "已联系", "收到回复", "索要访纲", "同意采访", "时间已约",
-                 "另约时间", "备注", "暂停", "拒访", "已完成", "恢复", "已核未发", "代转结束"} | set(SENT)
+                 "另约时间", "备注", "暂停", "拒访", "已完成", "恢复", "已核未发", "代转结束"} | set(SENT) | PHASES
 
 
 def require(test, error):
@@ -67,10 +67,17 @@ def agenda(r):
             return stage(1, "todo", "核对访纲", "对方再次提到访纲，先核实是否收到原版。", "outline")
         return stage(1, "todo", "待给访纲", "对方想先看访纲。核对对外版，发出后再登记。", "outline")
     if r["time"]:
+        if r["phase"]:
+            return stage(2, "booked", "已约追访", "对照初访记录，列好这次要补问和核实的细节。", "private")
         return stage(2, "booked", "已约时间", "按约定时间准备采访，提前核对引语和数字。", "private")
     if r["reply"] in {"同意采访", "另约时间", "时间已约"}:
         return stage(3, "todo", "待约时间", "确认双方方便的时间和采访方式。", "outline")
-    last = next((e["event"] for e in reversed(r["history"]) if e["event"] in ("访纲已发", "收到回复", "索要访纲")), "")
+    last = next((e["event"] for e in reversed(r["history"])
+                 if e["event"] in PHASES or e["event"] in ("访纲已发", "收到回复", "索要访纲")), "")
+    if last == "初访已完成":
+        return stage(5, "todo", last, "整理初访记录。需要补问时选「准备追访」，无需补问时可记为「采访已完成」。", "research")
+    if last == "准备追访":
+        return stage(3, "todo", last, "对照初访记录，列出待核实的问题。双方确认时间后再登记。", "private")
     if r["reply"] and last != "访纲已发":
         return stage(4, "todo", "已回复", "按对方最新回复确定下一步。", "private")
     if r["outline"] == "已发":
@@ -98,7 +105,7 @@ def build(log, docs):
         r = rows[i["id"]]
         r.setdefault("history", []).append(dict(logged=rec["logged"], event=i["event"],
             note=i.get("note", ""), when=i.get("when", ""), via=i.get("via", ""), next=i.get("next", "")))
-        if i["event"] in ("索要访纲", "访纲已发"):
+        if i["event"] in PHASES or i["event"] in ("索要访纲", "访纲已发"):
             r["asked"] = i["event"] == "索要访纲"
     for who, row in rows.items():
         row.update(id=who, drafts=docs.get(who, {}))
@@ -191,9 +198,7 @@ def run(root, req):
         (folder/CARD).write_text(card + "\n", encoding="utf-8")
         projects.append(name)
     require(folder.is_dir() and name in projects, "没有找到该选题，请刷新列表")
-    fd = os.open(folder,os.O_RDONLY)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX if op in EDIT else fcntl.LOCK_SH)
+    with project_lock(folder, write=op in EDIT):
         log, docs, card, revision = read(folder)
         rows = build(log, docs)
         if op in EDIT and op != "new":
@@ -209,6 +214,19 @@ def run(root, req):
                 commit(folder, log, rows, item)
             elif op == "record":
                 add_event(folder,log,rows,req)
+            elif op == "undoPhase":
+                who = text(req, "id", required=True)
+                require(who in rows, "请核对受访者")
+                require(not rows[who]["stop"], "已停止联系，不能撤回进度")
+                require(not rows[who]["pending"], "发送结果待核，先查已发送记录")
+                item = next((e["item"] for e in reversed(log)
+                             if e["item"]["id"] == who and e["item"]["event"] in PHASES), None)
+                require(item is not None, "没有可撤回的初访或追访记录")
+                item["note"] = "已撤回误记「" + item["event"] + "」" + ("。" + item["note"] if item.get("note") else "")
+                item["event"] = "备注"
+                item.pop("next", None)
+                build(log, docs)
+                save(folder / LOG, log)
             elif op == "write":
                 who, tab = text(req,"id"), text(req,"tab")
                 require(who in rows and tab in BODY, "请核对受访者和稿件类别")
@@ -244,8 +262,6 @@ def run(root, req):
         links = [{"label":n,"url":url} for n,url in re.findall(r"\[([^\]\n]+)\]\((https://[^\s\)]+)\)",card)]
         return dict(ok=True, projects=projects,project=name,rev=revision,people=people,card=card,
                     title=title_of(card,name),links=links,added=who if op=="add" else "",suggestions=pending_drafts(folder, rows))
-    finally:
-        os.close(fd)
 
 
 if __name__ == "__main__":

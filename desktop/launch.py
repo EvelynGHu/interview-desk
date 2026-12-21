@@ -1,0 +1,240 @@
+#!/usr/bin/env python3
+"""Run the local interview desk in a desktop browser. No third-party packages."""
+import argparse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+from socketserver import TCPServer
+import stat
+import sys
+import threading
+import webbrowser
+
+if sys.version_info < (3, 10):
+    sys.exit("采访台需要 Python 3.10 或更新版本。")
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parent
+sys.path.insert(0, str(REPO / "skills/interview-desk/scripts"))
+from harness import run
+
+OPERATIONS = ("state", "plan", "new", "add", "brief", "write", "record", "archive", "undoPhase")
+MAX_BODY = 2 * 1024 * 1024  # Includes JSON escaping of a 300,000-character interview.
+CSP = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+       "img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; "
+       "frame-ancestors 'none'; frame-src 'none'; form-action 'none'")
+
+
+def data_root():
+    custom = os.environ.get("INTERVIEW_DESK_ROOT")
+    if custom is not None:
+        path = Path(custom)
+    else:
+        home = Path.home()
+        if os.name == "nt":
+            base = Path(os.environ.get("LOCALAPPDATA") or home / "AppData/Local")
+        elif sys.platform == "darwin":
+            base = home / "Library/Application Support"
+        else:
+            base = home / ".local/share"
+        path = base / "InterviewDeskCommunity/采访工作"
+    if not path.is_absolute() or str(path).startswith(("//", "\\\\")):
+        raise ValueError("INTERVIEW_DESK_ROOT 需要本机文件夹的绝对路径。")
+    if path.exists() and not path.is_dir():
+        raise ValueError("资料路径已被同名文件占用，请指定其他文件夹。")
+    return path.resolve()
+
+
+def assets():
+    web = REPO / "app/web"
+    page = (web / "index.html").read_bytes()
+    page = page.replace(b"connect-src 'none'", b"connect-src 'self'")
+    page = page.replace(b'<script src="app.js"', b'<script src="bridge.js" defer></script>\n  <script src="app.js"')
+    app = (web / "app.js").read_bytes().replace(b"window.webkit.messageHandlers.desk", b"window.interviewDesktop")
+    css = (web / "style.css").read_bytes() + b'\nbutton[data-do="assist"],button[data-do="again"]{display:none!important}\n'
+    return {
+        "/": ("text/html", page),
+        "/style.css": ("text/css", css),
+        "/bridge.js": ("text/javascript", (HERE / "bridge.js").read_bytes()),
+        "/app.js": ("text/javascript", app),
+        "/deskplus.js": ("text/javascript", (web / "deskplus.js").read_bytes()),
+    }
+
+
+def check_windows(root, project):
+    # Reject aliases that Win32 normalizes to other files, and directory junctions.
+    reserved = getattr(os.path, "isreserved", None)
+    if project and (project.endswith((".", " ")) or re.search(r'[<>:"/\\|?*]', project)
+                    or (reserved(project) if reserved else Path(project).is_reserved())):
+        raise ValueError("请换一个不含 Windows 保留名称或特殊符号的选题短名。")
+    if root.is_dir():
+        for entry in root.iterdir():
+            attrs = entry.lstat().st_file_attributes
+            if attrs & stat.FILE_ATTRIBUTE_REPARSE_POINT and attrs & stat.FILE_ATTRIBUTE_DIRECTORY:
+                raise ValueError("请将工作目录中的目录链接移走，使用本机普通文件夹。")
+
+
+class DeskServer(ThreadingHTTPServer):
+    allow_reuse_address = False
+    daemon_threads = False
+    request_queue_size = 16
+
+    def __init__(self, root):
+        self.root = root
+        self.assets = assets()
+        self.ticket = secrets.token_urlsafe(32)
+        self.session = secrets.token_urlsafe(32)
+        self.lock = threading.Lock()
+        super().__init__(("127.0.0.1", 0), Handler)
+        self.host = "127.0.0.1:" + str(self.server_port)
+        self.origin = "http://" + self.host
+
+    def server_bind(self):
+        # HTTPServer normally performs a reverse DNS lookup. We have a literal loopback address.
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+    def handle_error(self, request, client_address):
+        # Do not log paths, credentials, user text or a client disconnect traceback.
+        pass
+
+
+class Handler(BaseHTTPRequestHandler):
+    timeout = 8
+
+    def log_message(self, *args):
+        pass
+
+    def send_error(self, code, *args):
+        self.error(code, "请求格式不正确。")
+
+    def respond(self, code, mime, body):
+        self.close_connection = True
+        self.send_response_only(code)
+        self.send_header("Content-Type", mime + "; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Security-Policy", CSP)
+        self.send_header("Cross-Origin-Opener-Policy", "same-origin")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def reply(self, code, obj):
+        self.respond(code, "application/json", json.dumps(obj, ensure_ascii=False).encode("utf-8"))
+
+    def error(self, code, message):
+        self.reply(code, {"ok": False, "error": message})
+
+    def header(self, key):
+        values = self.headers.get_all(key) or []
+        return values[0] if len(values) == 1 else None
+
+    def local(self, api):
+        if self.header("Host") != self.server.host:
+            return False
+        if api or "Origin" in self.headers:
+            if self.header("Origin") != self.server.origin:
+                return False
+        if "Sec-Fetch-Site" in self.headers:
+            valid = ("same-origin",) if api else ("none", "same-origin")
+            if self.header("Sec-Fetch-Site") not in valid:
+                return False
+        return True
+
+    def do_GET(self):
+        if not self.local(False):
+            return self.error(403, "仅可通过本机启动器访问。")
+        asset = self.server.assets.get(self.path)
+        if not asset:
+            return self.error(404, "没有此页面。")
+        self.respond(200, *asset)
+
+    def do_POST(self):
+        if not self.local(True) or self.path not in ("/session", "/api"):
+            return self.error(403, "请求来源不正确。")
+        kind = self.header("Content-Type") or ""
+        size = self.header("Content-Length") or ""
+        if (not re.fullmatch(r"application/json(?:;\s*charset=utf-8)?", kind, re.I)
+                or "Transfer-Encoding" in self.headers or "Content-Encoding" in self.headers
+                or not re.fullmatch(r"[0-9]{1,8}", size) or not 0 < int(size) <= MAX_BODY):
+            return self.error(400, "请检查请求格式和文字长度。")
+        auth = self.header("Authorization") or ""
+        opening = self.path == "/session"
+        with self.server.lock:
+            expected = self.server.ticket if opening else self.server.session
+            if not expected or not auth.isascii() or not secrets.compare_digest(auth, "Bearer " + expected):
+                return self.error(401, "本次访问已失效，请重新启动采访台。")
+            if opening:
+                self.server.ticket = None
+        raw = self.rfile.read(int(size))
+        try:
+            if len(raw) != int(size):
+                raise ValueError()
+            payload = json.loads(raw.decode("utf-8"))
+            if not isinstance(payload, dict):
+                raise ValueError()
+        except (ValueError, RecursionError):
+            return self.error(400, "请求格式不正确。")
+        if opening:
+            return self.reply(200, {"ok": True, "session": self.server.session})
+        if payload.get("op") not in OPERATIONS:
+            return self.error(403, "浏览器版只支持本机采访记录。")
+        try:
+            project = payload.get("project", "")
+            if not isinstance(project, str):
+                raise ValueError("请检查选题短名。")
+            if os.name == "nt":
+                check_windows(self.server.root, project)
+            with self.server.lock:
+                result = run(self.server.root, payload)
+            self.reply(200, result)
+        except (UnicodeError, json.JSONDecodeError, TypeError, KeyError, AttributeError, IndexError, RecursionError):
+            self.error(400, "请检查选题文件和文字格式。")
+        except ValueError as exc:
+            self.error(400, str(exc))
+        except OSError:
+            self.error(500, "无法读写本机资料。请检查文件夹权限、可用空间及其他正在编辑的窗口。")
+
+
+def main():
+    parser = argparse.ArgumentParser(description="在本机浏览器打开采访台")
+    parser.add_argument("--manual", action="store_true", help="在终端显示一次性启动码，手动打开浏览器")
+    args = parser.parse_args()
+    os.umask(0o077)
+    with DeskServer(data_root()) as server:
+        print("采访台正在本机运行。请保留此窗口，保存后按 Ctrl+C 退出。", flush=True)
+        # A URL fragment never reaches the HTTP request line. The page removes it
+        # immediately and exchanges it once for a separate browser session.
+        opened = False
+        if not args.manual:
+            try:
+                opened = webbrowser.open(server.origin + "/#" + server.ticket, new=2)
+            except (OSError, webbrowser.Error):
+                pass
+        if not opened:
+            if not sys.stdout.isatty():
+                raise ValueError("请在交互式终端中使用 --manual 打开采访台。")
+            print("在本机浏览器打开", server.origin + "/")
+            print("一次性启动码（请勿分享）", server.ticket)
+        try:
+            server.serve_forever(poll_interval=0.25)
+        except KeyboardInterrupt:
+            pass
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except ValueError as exc:
+        sys.exit(str(exc))
+    except OSError:
+        sys.exit("启动失败。请先完整解压程序，再检查本机访问和文件夹权限。")

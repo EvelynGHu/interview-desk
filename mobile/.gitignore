@@ -1,0 +1,12 @@
+access.json
+owner.sha
+latest.json
+sync.lock
+enabled
+backups/
+vendor/
+deploy/
+*.sqlite*
+DeskSeal
+*.pyc
+__pycache__/

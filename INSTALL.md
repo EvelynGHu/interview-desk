@@ -1,6 +1,13 @@
 # 给 Codex 的采访台安装手册
 
-目标是在当前用户的 Mac 上安装采访台和配套 Skill，并用临时目录里的模拟选题验收。已有采访资料不参与安装或测试。仅查看示例时直接打开 [示例 PDF](docs/example.pdf) 即可。
+先确认要在哪台设备上运行。已有文件夹时直接进入项目根目录。
+
+- **Windows** 参照[桌面浏览器版手册](desktop/README.md)，检查 Python 3.10 或更新版本，双击 `Start-Interview-Desk.cmd`。无需 Swift 或额外的 Python 包。
+- **Linux** 参照同一手册，运行 `sh start-desktop.sh`。本机浏览器版不会启动远程服务或本机 AI 助手。
+- **手机** 使用[独立部署和配对手册](mobile/README.md)。需要由使用者控制的 HTTPS 站点和 Mac 原生应用。默认不开通同步。用户只要求安装时不要部署服务器或同步采访资料。
+- **Mac** 可用本机浏览器版，或按下文安装原生应用和 Skill。原生版升级运行 `bash install.sh --update`。
+
+下文在当前用户的 Mac 上安装原生应用和配套 Skill，用临时目录里的模拟选题验收。已有采访资料不参与安装或测试。仅查看示例时直接打开 [示例 PDF](docs/example.pdf) 即可。
 
 ## 1. 准备源码和环境
 

@@ -27,12 +27,12 @@ function paragraphs(raw){
 }
 function profile(){
   const p=person(),mode=bioMode,value=p.drafts[mode]||'';
-  const empty={research:'还没有公开资料。可以直接写入过往采访，也可以请 Codex 按姓名和产品名查找原文。',channel:p.stop?'本轮已停止联系。':'可补充公开主页、工作邮箱和转介人。',interview:'可以记下访谈日期、方式、对方的表述和需要回访的问题。记录只存在本机，不随对外稿复制。'};
+  const empty={research:'还没有公开资料。可以直接写入过往采访，也可以请 Codex 按姓名和产品名查找原文。',channel:p.stop?'本轮已停止联系。':'可补充公开主页、工作邮箱和转介人。',interview:'可以记下访谈日期、方式、对方的表述和需要回访的问题。记录不会随对外稿复制。启用手机同步后配对设备也可以查看。'};
   const label={research:'编辑资料',channel:'编辑渠道',interview:value?'编辑记录':'记一次采访'};
   $('#draft').innerHTML=`<div class="switcher">${Object.entries(sectionNames).map(([k,v])=>b('bio-'+k,v,'',mode===k?'on':'')).join('')}</div>
      <div id="bio" class="bio-${mode}">${value?(mode==='interview'?`<div class="interviewnote">${esc(value)}</div>`:paragraphs(value)):
      `<div class="empty"><p>${esc(empty[mode])}</p></div>`}</div>`;
-  $('#bar').innerHTML=`<div class="bar">${mode==='interview'?'<small>仅存本机 · 不交给助手</small>':mode==='channel'&&p.stop?'':b('assist','交给 Codex','spark','btn')}<div class="fill"></div>
+  $('#bar').innerHTML=`<div class="bar">${mode==='interview'?'<small>内部记录 · 不交给助手</small>':mode==='channel'&&p.stop?'':b('assist','交给 Codex','spark','btn')}<div class="fill"></div>
     ${p.stop&&mode==='channel'?'':b('editBio',label[mode],'edit','lite')}</div>`;
 }
 function editRecord(){

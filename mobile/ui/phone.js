@@ -1,0 +1,486 @@
+'use strict';
+(() => {
+  const $ = (selector, parent=document) => parent.querySelector(selector);
+  const app = $('#app'), sheet = $('#sheet'), notice = $('#notice');
+  const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({
+    '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'
+  }[c]));
+  const icons = {
+    brand:'M5 3h13a2 2 0 0 1 2 2v15H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm2 0v17M11 9h5m-5 4h3M3 7h3M3 12h3M3 17h3',
+    down:'m6 9 6 6 6-6',right:'m9 6 6 6-6 6',back:'m15 6-6 6 6 6',close:'M6 6l12 12M18 6 6 18',
+    plus:'M5 12h14M12 5v14',check:'M4 12.5 9 18 20 6',edit:'M4 16 16 4a2.8 2.8 0 0 1 4 4L8 20l-5 1 1-5Zm10-10 4 4M3 21h18',
+    refresh:'M3 11a9 9 0 0 1 15-6l2 2M20 3v5h-5M21 13a9 9 0 0 1-15 6l-2-2m0 4v-5h5',
+    search:'M17.5 10.5a7 7 0 1 1-14 0 7 7 0 1 1 14 0ZM16 16l5 5',
+    story:'M5 3h14a1 1 0 0 1 1 1v16H6a2 2 0 0 1-2-2V4a1 1 0 0 1 1-1Zm15 13H6a2 2 0 0 0-2 2M8 7h8M8 11h5',
+    exit:'M10 4H4v16h6m-1-8h12m-5-5 5 5-5 5',copy:'M8 8h13v13H8zM4 16H3V3h13v1',
+    lock:'M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3'
+  };
+  const icon = (name,size=18) => `<svg aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 24 24"><path d="${icons[name]}"/></svg>`;
+  const button = (action,label,glyph='',kind='link') => `<button type="button" class="${kind}" data-do="${action}" aria-label="${esc(label)}">${glyph?icon(glyph,kind==='icon'?20:17):''}${kind==='icon'?'':esc(label)}</button>`;
+  const options = (items, selected, names={}) => items.map(k =>
+    `<option value="${esc(k)}"${k===selected?' selected':''}>${esc(Object.hasOwn(names,k)?names[k]:k)}</option>`).join('');
+  const field = (name,title,placeholder='',maxlength=180,required=false) =>
+    `<label>${title}<input name="${name}" maxlength="${maxlength}" placeholder="${esc(placeholder)}"${required?' required':''}></label>`;
+  const note = placeholder => `<label>简短记录<textarea name="note" rows="3" maxlength="1200" placeholder="${placeholder}"></textarea></label>`;
+  const groups = {todo:'待推进',booked:'已约时间',wait:'等回复',ref:'同行线索',pool:'可采访',closed:'已结束'};
+  const tabs = {invite:'约访话术',outline:'对外访纲',research:'资料与采访',private:'私人笔记'};
+  const sub = {research:'公开资料',channel:'联系渠道',interview:'我的采访'};
+  const labels = {...tabs,...sub};
+  const sent = {'邀约已发':'邀约','访纲已发':'访纲','跟进已发':'跟进','已请代转':'代转'};
+  const stop = ['暂停','拒访','已完成'];
+  const profile = key => Object.hasOwn(sub,key);
+  let state, focusId='', tab='', search='', category='', filter='', listScroll=0;
+  const folded = new Set(['closed','ref']);
+  let busy=false, dirty=false, submitHandler, toastTimer, review;
+  const current = () => state?.people.find(p=>p.id===focusId);
+  const title = () => state?.title||state?.project||'选择选题';
+  function notify(message,fail=false) {
+    clearTimeout(toastTimer);
+    if (sheet.open) {
+      const out=$('#sheet-error');
+      out.textContent=message;
+      out.classList.toggle('success',!fail);
+      return;
+    }
+    notice.hidden=false;notice.textContent=message;
+    notice.classList.toggle('failure',fail);
+    toastTimer=setTimeout(()=>{notice.hidden=true},fail?6000:2300);
+  }
+  async function request(req) {
+    const result=await window.deskRequest(req,state);
+    if(result?.code==='changed'&&result.latest) {
+      showUpdate(req,result);
+      throw Error(req.op==='undoPhase'?'已显示最新记录，本次没有撤回。请核对后再操作。':'有新记录。你的内容还在，核对后再保存。');
+    }
+    if(!result?.ok) throw new Error(result?.error || '没有收到 Mac 的确认，请检查连接。');
+    return result;
+  }
+  async function write(payload) {
+    if(review) {
+      const p=current();
+      if(!p||p.id!==payload.id||review.blocked)throw Error('请先保留填写的内容，关闭后核对最新记录。');
+      let question='确认用编辑框中的内容替换这份最新稿件吗？';
+      if(payload.op==='record'){
+        if(!allowedEvents(p).includes(payload.event))throw Error('当前进度不支持这项操作。请保留填写的内容，重新选择进展。');
+        if(payload.event==='已请代转'&&!p.pending){
+          const peer=state.people.find(r=>r.id===payload.intermediary);
+          if(!peer||peer.id===p.id||peer.checks['代转'])throw Error('代转人的状态已变化，请重新核对代转渠道。');
+        }
+        question='请核对最新记录。确认「'+payload.event+'」是另一条尚未登记的进展吗？';
+      }
+      if(!confirm(question))throw Error('未提交，填写的内容仍在。');
+    }
+    return request({project:state.project,rev:state.rev,...payload});
+  }
+  function showUpdate(req,{latest,changed}) {
+    const previous=current(),oldPeers=state.people;
+    state=latest;
+    choose(req.id,tab);
+    render();
+    if(!sheet.open)return; // Undo requires a new tap and confirmation against the latest phase.
+    const p=current(),editing=req.op==='write',outbound=['invite','outline'].includes(req.tab);
+    const blocked=!p||p.name!==previous?.name||!!(editing&&p.stop&&(outbound||req.tab==='channel'));
+    review={blocked};
+    dirty=true;
+    const confirmBox=$('[name=confirm]',sheet);
+    if(confirmBox)confirmBox.checked=false;
+    const copy=$('[data-do=copy-edit]',sheet);
+    if(copy)copy.hidden=blocked||!!(outbound&&p.pending);
+    const save=$('[type=submit]',sheet);
+    save.hidden=blocked;
+    save.textContent=editing?'核对后保存':'核对后登记';
+    $('#latest-update',sheet)?.remove();
+    const view=document.createElement('section');
+    view.id='latest-update';
+    const rows=changed.map(id=>{
+      const row=latest.people.find(x=>x.id===id),old=oldPeers.find(x=>x.id===id);
+      if(!row)return '<p class="error">原联系人已不在名单中。</p>';
+      const updated=Object.keys(labels).filter(k=>old?.drafts[k]!==row.drafts[k]).map(k=>labels[k]);
+      return '<h3>'+esc(row.name)+' · '+esc(row.label)+'</h3>'
+        +(updated.length?'<p class="hint">有更新的内容包括'+esc(updated.join('、'))+'。</p>':'')+historyList(row);
+    });
+    view.innerHTML='<h2>其他设备上的最新记录</h2>'+rows.join('');
+    if(editing&&p&&!blocked&&p.drafts[req.tab]!==previous?.drafts[req.tab]){
+      const label=document.createElement('label'),area=document.createElement('textarea');
+      label.textContent='最新版 · '+labels[req.tab];
+      area.readOnly=true;area.rows=5;area.value=p.drafts[req.tab]||'';
+      area.placeholder='这份内容已清空';
+      label.append(area);view.append(label);
+    }
+    const tip=document.createElement('p');
+    tip.className='hint';
+    tip.textContent=blocked?'当前记录已不能修改。请先保留下面的内容，再关闭窗口。':
+      editing?'下方编辑框保留了你的修改。请先合并需要保留的内容。':'请对照下方表单，避免重复登记。需要确认的进展请重新勾选。';
+    view.append(tip);
+    if(!editing)view.insertAdjacentHTML('beforeend',button('copy-progress','复制已填内容','copy'));
+    const body=$('.sheet-body',sheet);
+    body.prepend(view);body.scrollTop=0;
+  }
+  async function perform(fn) {
+    if (busy) return;
+    busy=true;
+    const busyOn=sheet.open ? sheet : app;
+    busyOn.setAttribute('aria-busy','true');
+    const spinner=$('[data-do=refresh] svg');
+    if(spinner) spinner.classList.add('busy');
+    const controls=sheet.open ? [...sheet.querySelectorAll('button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled)')] : [];
+    for (const el of controls) el.disabled=true;
+    try { await fn(); }
+    catch (e) { notify(e.message||'连接中断，未能确认操作结果。请保留修改再刷新。',true); }
+    finally {
+      busy=false;
+      busyOn.removeAttribute('aria-busy');
+      spinner?.classList.remove('busy');
+      for (const el of controls) el.disabled=false;
+    }
+  }
+  function top(detail=false) {
+    const start=detail
+      ? `${button('back','名单','back','link back')}<div class="grow top-project truncate">${esc(title())}</div>`
+      : `<div class="brand grow">${icon('brand',32)}采访台${state?'<span class="sync-label">加密同步</span>':''}</div>${state?.project ? button('brief','选题卡','story') : ''}`;
+    return `<header class="top"><div class="topbar">${start}${button('refresh','刷新','refresh','icon')}${!detail?button('exit','退出','exit','icon'):''}</div></header>`;
+  }
+  function choose(id,page='') {
+    focusId=id;
+    const p=current();
+    if(!p) { focusId='';return; }
+    tab=page || (p.stop?'private':p.label==='初访已完成'?'interview':p.tab||'invite');
+    folded.delete(p.group);
+  }
+  function resetFilters() { category='';filter='';search='';listScroll=0; }
+  async function reload(project=state?.project||'') {
+    const data=await request({op:'state',project});
+    const same=state?.project===data.project;
+    state=data;
+    if(!same) resetFilters();
+    choose(same?focusId:'',same?tab:'');
+    render();
+    if(!same) window.scrollTo(0,0);
+  }
+  function render() {
+    if(current()) return detail();
+    const cats=[...new Set(state.people.map(p=>p.drafts.cat).filter(Boolean))];
+    if(!cats.includes(category))category='';
+    app.innerHTML=top()+`<main>
+      <button type="button" data-do="projects" class="topic" aria-label="切换选题"><span>${esc(title())}</span>${icon('down',21)}</button>
+      ${!state.project ? '<div class="empty"><h2>还没有选题</h2><p>在 Mac 采访台新建选题后，点右上角刷新。</p></div>' : `
+      <div class="flex list-head"><h2 class="grow">采访名单<span class="count">${state.people.length}</span></h2>
+        ${button('add','添加联系人','plus','primary')}
+      </div>
+      <div class="filters">
+        <label class="search">${icon('search',19)}<input type="search" id="search" autocomplete="off" placeholder="搜姓名、机构或渠道" aria-label="搜索采访名单" value="${esc(search)}"></label>
+        ${cats.length?`<select id="category" aria-label="按分类筛选"><option value="">全部分类</option>${options(cats,category)}</select>`:''}
+      </div>
+      <nav class="chips" aria-label="按进度筛选"></nav><div id="list"></div>`}
+      </main>`;
+    if(!state.project)return;
+    $('#search').oninput=e=>{search=e.target.value;list()};
+    if($('#category'))$('#category').onchange=e=>{category=e.target.value;list()};
+    list();
+  }
+  function list() {
+    const q=search.trim().toLowerCase();
+    const shown=state.people.filter(p=>(!category||p.drafts.cat===category)&&[p.name,p.role,p.via,p.drafts.cat,p.drafts.channel,p.drafts.aliases].join(' ').toLowerCase().includes(q));
+    const chips=$('.chips'),x=chips.scrollLeft;
+    const counts=Object.entries(groups).map(([group,label])=>[group,label,shown.filter(p=>p.group===group)]);
+    chips.innerHTML=[['','全部',shown],...counts].filter(([key,,rows])=>!key||key===filter||rows.length).map(([key,label,rows])=>
+      `<button type="button" data-group="${key}" aria-pressed="${key===filter}">${label}<span>${rows.length}</span></button>`).join('');
+    chips.scrollLeft=x;
+    $('#list').innerHTML=counts.map(([key,label,rows])=>{
+      if(!rows.length || filter && filter!==key)return '';
+      const hidden=folded.has(key)&&!q&&!category&&!filter;
+      const head=`<button type="button" class="group-title" data-fold="${key}" aria-expanded="${!hidden}">${label}<span>${rows.length}</span>${icon(hidden?'right':'down',15)}</button>`;
+      return `<section class="group">${q||category||filter?'<div class="group-title flex">'+label+' · '+rows.length+'</div>':head}${hidden?'':rows.map(p=>{
+        const desc=p.role||p.via||p.drafts.cat||'身份待核实';
+        const status=key==='pool'&&p.drafts.cat?p.drafts.cat:p.label;
+        return `<button type="button" class="person" data-person="${esc(p.id)}">
+          <span class="avatar c${state.people.indexOf(p)%4}" aria-hidden="true">${esc([...p.name][0])}</span>
+          <span class="grow"><strong class="truncate">${esc(p.name)}</strong><small class="truncate">${esc(desc)}</small></span>
+          <span class="badge truncate ${key}">${esc(status)}</span>
+        </button>`;
+      }).join('')}</section>`;
+    }).join('')||`<div class="empty">${icon('search',28)}<p>${state.people.length?'没有符合条件的人':'还没有联系人'}</p>${state.people.length?button('clear','清除筛选'):''}</div>`;
+  }
+  function historyList(p,all=false) {
+    let rows=p.history.slice().reverse();
+    if(!all) rows=rows.slice(0,3);
+    return `<ol class="timeline">${rows.map(r=>{
+      const date=r.logged.slice(all?0:5,10).replaceAll('-','/')+' '+r.logged.slice(11,16);
+      const text=[r.when,r.note,r.next?'下一步 · '+r.next:''].filter(Boolean).join('\n');
+      return `<li><div class="flex"><strong class="grow">${esc(r.event)}${r.via?' · '+esc(r.via):''}</strong><time>${esc(date)}</time></div>${text?`<p>${esc(text)}</p>`:''}</li>`;
+    }).join('')}</ol>`;
+  }
+  function detail() {
+    const p=current();
+    const prompt=!p.stop&&!p.pending&&p.history.at(-1)?.next?p.next:p.task;
+    const status=[
+      ['邀约',p.invite|| (p.drafts.invite?'有草稿':'未登记')],['回复',p.reply||'未确认'],
+      ['访纲',p.outline||(p.drafts.outline?'草稿':'未准备')],[p.phase?'追访时间':'采访时间',p.time||'未约定'],
+      ['联系渠道',p.via||'未登记']
+    ];
+    app.innerHTML=top(true)+`<main>
+      <section class="hero">
+        <div class="grow"><h1>${esc(p.name)}</h1><p class="muted">${esc(p.role||p.drafts.cat||p.via||'身份待核实')}</p></div>
+        ${button('record',p.stop?'补充记录':'记进展','plus','primary')}
+      </section>
+      <section class="progress">
+        <div class="flex"><h2 class="badge">${esc(p.label)}</h2>${p.time&&!p.stop?`<span class="hint">${esc(p.time)}</span>`:''}
+          <button type="button" data-do="progress" class="link" aria-expanded="false" aria-controls="details">约访进度${icon('down',15)}</button>
+        </div><p>${esc(prompt)}</p>
+        <dl id="details" hidden>${status.map(([label,value])=>`<dt>${label}</dt><dd>${esc(value)}</dd>`).join('')}</dl>
+      </section>
+      ${p.phase&&!p.stop&&!p.pending?`<div class="undo-row flex"><span class="muted grow">最近标记「${esc(p.phase)}」</span>${button('undoPhase','撤回误记')}</div>`:''}
+      <section id="document"></section>
+      <section><div class="flex history-head"><h2 class="grow">最近记录</h2>${button('history','全部 '+p.history.length,'story')}</div>
+        ${historyList(p)}</section>
+    </main>`;
+    showTab();
+  }
+  function tabButtons(map,selected){
+    return Object.entries(map).map(([k,t])=>`<button type="button" data-tab="${k}" aria-pressed="${k===selected}">${k==='private'?icon('lock',13):''}${t}</button>`).join('');
+  }
+  function safeLink(url,title) {
+    try {
+      const link=new URL(url);
+      if(link.protocol==='https:'&&!link.username&&!link.password)
+        return `<a href="${esc(link.href)}" target="_blank" rel="noreferrer noopener">↗ ${esc(title||link.hostname)}</a>`;
+    } catch {}
+    return esc(url);
+  }
+  function material(text) {
+    return `<div class="material">${text.trim().split(/\n\s*\n/).map(part=>`<article>${part.split('\n').map((line,i)=>{
+      if(/^https:\/\/\S+$/i.test(line.trim()))return safeLink(line.trim());
+      return !i&&line.length<80?`<h3>${esc(line)}</h3>`:`<p>${esc(line)}</p>`;
+    }).join('')}</article>`).join('')}</div>`;
+  }
+  const hints={
+    invite:'说明报道缘由和采访方式，写下希望了解的事。',
+    outline:'记录给受访者看的问题，个人追问放在私人笔记里。',
+    research:'记下资料来源与过往采访，网址单独放一行。',
+    channel:'记录公开联系方式、本人主页或转介渠道。',
+    interview:'记录采访日期、方式、对方的表述和待核实的问题。',
+    private:'记下沟通细节和只供自己看的追问。'
+  };
+  function showTab() {
+    const p=current(),body=p.drafts[tab]||'',outbound=['invite','outline'].includes(tab);
+    const locked=!!p.stop&&(outbound||tab==='channel');
+    const copyable=body.trim()&&!locked&&!(outbound&&p.pending);
+    const count=body.replace(/\s/g,'').length;
+    const desc=locked?'已归档':(tab==='private'||tab==='interview')?'仅自己可见':outbound&&p.pending?'发送结果待核':count+' 字';
+    $('#document').innerHTML=`<nav class="tabs" aria-label="工作稿">${tabButtons(tabs,profile(tab)?'research':tab)}</nav>
+      ${profile(tab)?`<nav class="subtabs" aria-label="资料分类">${tabButtons(sub,tab)}</nav>`:''}
+      <div class="doc-tools"><span class="muted grow">${desc}</span>
+        ${locked?'':button('edit','编辑','edit')}${copyable?button('copy','复制','copy'):''}
+      </div>
+      ${!body?`<p class="doc-empty">${locked?'本轮已结束。':hints[tab]}</p>`:
+        tab==='research'||tab==='channel'?material(body):`<div class="draft">${esc(body)}</div>`}`;
+  }
+
+  function openSheet(title,content,accept='',submit=null,allowCopy=false) {
+    dirty=false; review=null; submitHandler=submit; notice.hidden=true;
+    sheet.innerHTML=`<form autocomplete="off">
+      <div class="flex sheet-top"><h2 id="sheet-title" class="grow">${esc(title)}</h2>${button('dismiss','关闭','close','icon')}</div>
+      <div class="sheet-body">${content}</div>
+      <p id="sheet-error" class="error" role="alert"></p>
+      ${submit?`<div class="sheet-actions">${allowCopy?button('copy-edit','复制修改','copy'):''}
+        <button type="submit" class="primary">${esc(accept)}</button></div>`:''}
+    </form>`;
+    sheet.showModal();
+  }
+  function dismiss(force=false) {
+    if(!force && dirty && !confirm('还有未保存的修改。确定放弃吗？'))return;
+    dirty=false;review=null;submitHandler=null;sheet.close();sheet.replaceChildren();
+  }
+  sheet.oncancel=e=>{e.preventDefault();if(!busy)dismiss()};
+  sheet.oninput=()=>{if(submitHandler)dirty=true};
+  sheet.onsubmit=e=>{
+    e.preventDefault();
+    if(!submitHandler||busy)return;
+    const values=Object.fromEntries(new FormData(e.target));
+    perform(()=>submitHandler(values));
+  };
+  window.addEventListener('beforeunload',e=>{
+    if(dirty) { e.preventDefault(); e.returnValue=''; }
+  });
+  function switcher() {
+    openSheet('切换选题',state.projects.map((name,i)=>
+      `<button type="button" data-project="${i}" class="entry" aria-pressed="${state.project===name}"><span>${esc(name)}</span>${icon(state.project===name?'check':'right')}</button>`).join('')||'<p class="hint">暂无选题。</p>');
+  }
+  function brief() {
+    const card=state.card.split('\n').map(line=>{
+      const match=line.match(/^\[([^\]]+)\]\((https:\/\/[^\s)]+)\)$/);
+      if(match) return safeLink(match[2],match[1]);
+      return line.startsWith('# ')?`<h2>${esc(line.slice(2))}</h2>`:line.startsWith('## ')?`<h3>${esc(line.slice(3))}</h3>`:esc(line);
+    });
+    openSheet('选题卡',`<div class="brief">${card.join('\n')||'还没有填写选题卡。'}</div>`);
+  }
+  function enter(id) {
+    listScroll=window.scrollY;
+    choose(id);
+    if(!current())return;
+    history.pushState({person:true},'');
+    render();window.scrollTo(0,0);
+  }
+  function back() {
+    choose('');render();
+    window.scrollTo(0,listScroll);
+  }
+  // Never put interview data, search text, or identifiers into a URL or browser history.
+  window.addEventListener('popstate',()=>{
+    if(!focusId)return;
+    if(sheet.open||busy) {
+      history.pushState({person:true},'');
+      if(!busy)dismiss();
+      return;
+    }
+    back();
+  });
+  function add() {
+    openSheet('添加联系人',
+      field('name','姓名或公开昵称','姓名或昵称',80,true)+field('role','身份与机构','可选',120)
+      +field('via','联系渠道','如工作邮箱或公开主页',120)+note('为什么想采访这位？'),
+      '加入名单',async f=>{
+        const d=await write({op:'add',...f});
+        state=d;resetFilters();dismiss(true);
+        enter(d.added);notify('已添加，尚未联系');
+      });
+  }
+  function allowedEvents(p) {
+    return ['收到回复','索要访纲','同意采访','时间已约','另约时间','初访已完成','准备追访',
+      '已加好友','已联系','邀约已发','访纲已发','跟进已发','已请代转','代转结束','备注','暂停','拒访','已完成','恢复','已核未发'].filter(event=>{
+        if(event==='备注')return true;
+        if(event==='恢复')return p.stop==='暂停';
+        if(event==='已核未发')return !!p.pending;
+        if(sent[event])return p.pending ? sent[event]===p.pending : !p.checks[sent[event]];
+        if(p.stop)return false;
+        if(event==='代转结束')return p.invite==='已请代转';
+        if(event==='另约时间')return !!p.time||p.reply==='同意采访';
+        return true;
+      });
+  }
+  function record(p) {
+    const events=allowedEvents(p);
+    const names={'索要访纲':'对方想先看访纲','邀约已发':'我已发出邀约','访纲已发':'我已发出访纲',
+      '时间已约':p.phase?'已确定追访时间':'已确定采访时间','跟进已发':'我已发出跟进消息','已核未发':'已核实上次未发出',
+      '已完成':'采访已完成','恢复':'恢复跟进','备注':'只补充备注'};
+    const peers=state.people.filter(r=>r.id!==p.id&&!r.checks['代转']);
+    const form=`<p class="hint">只记录已经发生的事，不会向对方发送消息。</p>
+      <label>本次进展<select name="event">${options(events,'备注',names)}</select></label>
+      <div id="extra"></div>${field('via','渠道（可选）',p.via||'如电话、微信、邮件')}
+      ${note('对方的要求或需要记住的细节')}<div id="later">${field('next','下一步（可选）','如周三补问一个细节')}</div>
+      <div id="ack"></div>`;
+    openSheet('记进展 · '+p.name,form,'记入进度',async f=>{
+      const d=await write({op:'record',id:p.id,...f,confirm:f.confirm==='on'});
+      state=d;dismiss(true);choose(p.id);render();window.scrollTo(0,0);notify('已记入进度');
+    });
+    const select=$('[name=event]',sheet);
+    const change=()=>{
+      const ev=select.value;
+      const messages={'初访已完成':'保留初访时间和记录，之后仍可追访。','准备追访':'补记要核实的问题，追访时间另行登记。','索要访纲':'只记为想看访纲，保留已确认的意向和时间。'};
+      $('#extra').innerHTML=ev==='时间已约'?field('when','双方确认的时间','请注明日期、时刻和时区',180,true)
+        : ev==='已请代转'?`<label>代转人<select name="intermediary" required>${options(peers.map(x=>x.id),'',Object.fromEntries(peers.map(x=>[x.id,x.name])))}</select></label>`
+        : messages[ev]?`<p class="hint">${messages[ev]}</p>`:'';
+      const hide=stop.includes(ev)||!!p.stop;
+      $('#later').hidden=hide;$('#later input').disabled=hide;
+      const ack={'拒访':'确认停止本轮联系和代转','暂停':'暂停联系直到我明确恢复','恢复':'确认恢复此人的跟进',
+        '已核未发':'已经查清原消息未发出','代转结束':'已核实代转未成','已完成':'采访已完成，停止跟进'}[ev] ||
+        (sent[ev]?'我确认这条消息已经发出':'');
+      $('#ack').innerHTML=ack?`<label class="check"><input type="checkbox" name="confirm" required>${ack}</label>`:'';
+      const disabled=ev==='已请代转'&&!peers.length;
+      $('[type=submit]',sheet).disabled=disabled;
+      notify(disabled?'请先把代转人加入名单，或核对其联系状态。':'',true);
+    };
+    select.onchange=change;change();
+  }
+  function editor(p) {
+    const key=tab;
+    const initial=p.drafts[key]||'';
+    const tip=key==='interview'||key==='private'?'仅供自己查看。':hints[key];
+    openSheet(labels[key]+' · '+p.name,
+      `<p class="hint">${tip}</p><textarea name="body" aria-label="${labels[key]}" spellcheck="false" autocorrect="off" maxlength="${key==='interview'?300000:70000}"></textarea>`,
+      '保存',async f=>{
+        if(f.body===(review?(current()?.drafts[key]||''):initial)){dismiss(true);return;}
+        const clear=!f.body.trim();
+        if(clear&&!confirm('确认清空这份内容吗？'))return;
+        const d=await write({op:'write',id:p.id,tab:key,body:f.body,clear});
+        state=d;dismiss(true);choose(p.id,key);render();notify('已保存');
+      }, !(p.pending&&['invite','outline'].includes(key)));
+    $('[name=body]',sheet).value=initial;
+  }
+  async function copyText(value) {
+    if(!value.trim())return notify('这份内容还是空的。',true);
+    if(navigator.clipboard?.writeText) {
+      try {await navigator.clipboard.writeText(value);notify('已复制，未发送');return;} catch {}
+    }
+    // iOS may deny clipboard writes on a local network. Keep the text selectable.
+    const active=sheet.open;
+    if(!active) openSheet('复制'+labels[tab],'<p class="hint">长按下方文字，选择「全选」和「复制」。</p><textarea readonly aria-label="待复制文字" id="sheet-copyarea"></textarea>');
+    let area=active?$('[name=body]',sheet):$('#sheet-copyarea');
+    if(!area){
+      area=$('#sheet-copyarea',sheet)||document.createElement('textarea');
+      area.id='sheet-copyarea';area.readOnly=true;area.value=value;
+      area.setAttribute('aria-label','待复制的进展');
+      $('#latest-update',sheet).append(area);
+    }
+    if(!active)area.value=value;
+    area.focus();area.select();area.setSelectionRange(0,value.length);
+    let success=false;
+    try {success=document.execCommand('copy');} catch {}
+    if(success&&!active)dismiss(true);
+    notify(success?'已复制，未发送':'请长按已选文字进行复制。',!success);
+  }
+  async function act(el) {
+    const d=el.dataset;
+    if(d.person)return enter(d.person);
+    if(d.project!==undefined){await reload(state.projects[Number(d.project)]);dismiss(true);return;}
+    if(d.tab){tab=d.tab;showTab();return;}
+    if(d.group!==undefined){filter=d.group;list();return;}
+    if(d.fold){if(folded.has(d.fold)) folded.delete(d.fold);else folded.add(d.fold);list();return;}
+    const p=current();
+    switch(d.do) {
+      case 'back':if(history.state?.person) history.back();else back();break;
+      case 'dismiss':dismiss();break;
+      case 'projects':switcher();break;
+      case 'brief':brief();break;
+      case 'refresh':await reload();notify('已刷新');break;
+      case 'clear':resetFilters();render();break;
+      case 'add':add();break;
+      case 'history':openSheet('进度记录 · '+p.name,historyList(p,true));break;
+      case 'record':record(p);break;
+      case 'undoPhase':{
+        if(!p.phase||p.stop||p.pending)break;
+        if(!confirm('撤回「'+p.name+'」最近一次「'+p.phase+'」？原记录会转为备注，其他进展保留。'))break;
+        state=await write({op:'undoPhase',id:p.id});
+        choose(p.id);render();notify('已撤回误记，原记录已转为备注');break;
+      }
+      case 'edit':editor(p);break;
+      case 'copy':await copyText(p.drafts[tab]||'');break;
+      case 'progress':{
+        const box=$('#details');box.hidden=!box.hidden;
+        el.setAttribute('aria-expanded',String(!box.hidden));break;
+      }
+      case 'exit':if(confirm('退出这台手机上的采访台？'))await window.deskDisconnect();break;
+    }
+  }
+  function click(e) {
+    const el=e.target.closest('button[type=button]');
+    if(!el||busy)return;
+    if(el.dataset.do==='copy-progress'){
+      const f=Object.fromEntries(new FormData($('form',sheet)));
+      const peer=$('[name=intermediary]',sheet)?.selectedOptions[0]?.textContent;
+      copyText([f.event,f.when,peer,f.via,f.note,f.next].filter(Boolean).join('\n')).catch(err=>notify(err.message,true));return;
+    }
+    if(el.dataset.do==='copy-edit'){copyText($('[name=body]',sheet).value).catch(err=>notify(err.message,true));return;}
+    perform(()=>act(el));
+  }
+  app.addEventListener('click',click);
+  sheet.addEventListener('click',click);
+  (async()=>{
+    await window.deskReady;
+    app.innerHTML=top()+'<main><div class="empty" role="status">正在读取采访名单…</div></main>';
+    try { await reload(); }
+    catch (e) {
+      app.innerHTML=top()+`<main><div class="empty"><h2>暂时无法读取采访名单</h2><p>${esc(e.message||'请检查连接。')}</p>${button('refresh','重新读取','refresh','outline')}</div></main>`;
+    }
+  })().catch(()=>{if($('#pairing').hidden)notify('请重新连接采访台。',true)});
+})();

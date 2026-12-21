@@ -140,6 +140,68 @@ class Desk(unittest.TestCase):
         self.assertFalse(self.person(p)["time"])
         self.assertEqual(self.person(p)["group"], "todo")
 
+    def test_first_interview_and_followup(self):
+        p = self.start()
+        self.event(p, "时间已约", when="周一 10:00")
+        self.event(p, "索要访纲", next="发送初访访纲")
+        self.edit("write", id=p, tab="interview", body="只给自己看的初访记录")
+        original = self.person(p)["history"]
+        for stage, tab in [("初访已完成", "research"), ("准备追访", "private")]:
+            self.event(p, stage)
+            self.edit("state")
+            row = self.person(p)
+            self.assertEqual((row["label"], row["group"], row["tab"]), (stage, "todo", tab))
+            self.assertFalse(any(row[k] for k in ("time", "asked", "next", "stop")))
+            self.assertEqual(row["history"][:len(original)], original)
+            self.assertTrue(row["checks"]["邀约"])
+            self.assertEqual(row["drafts"]["interview"], "只给自己看的初访记录")
+            plan = self.call("plan", project=self.project)["people"][0]
+            self.assertEqual(plan["label"], stage)
+            self.assertNotIn("只给自己看的初访记录", str(plan))
+        self.event(p, "备注", note="核实费用")
+        self.assertEqual(self.person(p)["label"], "准备追访")
+        self.event(p, "时间已约", when="周三 14:00")
+        self.assertEqual(self.person(p)["group"], "booked")
+        self.assertEqual(self.person(p)["time"], "周三 14:00")
+        self.assertEqual(self.person(p)["label"], "已约追访")
+        self.event(p, "已完成", confirm=True)
+        for stage in ("初访已完成", "准备追访"):
+            self.event(p, stage, expect=False)
+        self.assertEqual(self.person(p)["group"], "closed")
+
+    def test_followup_after_sent_outline_and_pause(self):
+        p = self.start()
+        self.event(p, "访纲已发", confirm=True)
+        self.raw_event(p, "准备追访", next="核对补充材料")
+        self.edit("state")
+        self.assertEqual(self.person(p)["label"], "准备追访")
+        self.assertEqual(self.person(p)["next"], "核对补充材料")
+        self.event(p, "访纲已发", confirm=True, expect=False)
+        self.event(p, "暂停", confirm=True)
+        self.event(p, "准备追访", expect=False)
+        self.event(p, "恢复", confirm=True)
+        self.assertEqual(self.person(p)["label"], "准备追访")
+        self.event(p, "拒访", confirm=True)
+        self.event(p, "初访已完成", expect=False)
+        self.event(p, "准备追访", expect=False)
+
+    def test_undo_only_mistaken_phase(self):
+        p = self.start()
+        self.event(p, "时间已约", when="周一 10:00")
+        self.event(p, "初访已完成")
+        self.event(p, "准备追访")
+        self.event(p, "已加好友")
+        self.edit("undoPhase", id=p)
+        self.assertEqual(self.person(p)["phase"], "初访已完成")
+        self.edit("undoPhase", id=p)
+        self.assertEqual(self.person(p)["time"], "周一 10:00")
+        self.assertEqual(self.person(p)["invite"], "已加好友")
+        self.assertEqual(self.person(p)["phase"], "")
+        self.edit("undoPhase", id=p, expect=False)
+        self.event(p, "初访已完成")
+        self.event(p, "拒访", confirm=True)
+        self.edit("undoPhase", id=p, expect=False)
+
     def test_send_receipts_and_followups(self):
         p = self.start()
         self.event(p, "邀约已发", expect=False)

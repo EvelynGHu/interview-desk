@@ -95,8 +95,9 @@ struct DeskRunner {
     }()
 
     /// Runs on a serial background queue so updates retain the order of the user's clicks.
-    func call(_ input: Data, task: ActiveCall? = nil) -> Payload {
-        let program = task == nil ? script : script.deletingLastPathComponent().appendingPathComponent("assistant.py")
+    func call(_ input: Data, task: ActiveCall? = nil, phone: Bool = false) -> Payload {
+        let program = phone ? script.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("phone/sync.py")
+            : (task == nil ? script : script.deletingLastPathComponent().appendingPathComponent("assistant.py"))
         let fm = FileManager.default
         guard let python = Self.python else {
             return failure("请安装 Python 3.10 或更高版本，或用 INTERVIEW_DESK_PYTHON 指定可执行文件的绝对路径。")
@@ -106,7 +107,7 @@ struct DeskRunner {
         }
         let child = Process()
         child.executableURL = python
-        child.arguments = ["-B", "-S", program.path] + (task == nil ? [projects.path] : [])
+        child.arguments = (phone ? ["-I"] : []) + ["-B", "-S", program.path] + (task == nil ? [projects.path] : [])
         child.environment = Self.childEnvironment
         child.currentDirectoryURL = script.deletingLastPathComponent()
         let source = Pipe(), sink = Pipe()
@@ -122,7 +123,7 @@ struct DeskRunner {
         let deadline = DispatchWorkItem { [weak child] in
             if let child, child.isRunning { child.terminate() }
         }
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + (task == nil ? 30 : 177), execute: deadline)
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + (phone ? 52 : (task == nil ? 30 : 177)), execute: deadline)
         defer {
             deadline.cancel()
             try? source.fileHandleForWriting.close()
@@ -162,6 +163,7 @@ final class DeskBridge: NSObject, WKScriptMessageHandlerWithReply, WKNavigationD
     private var activeCall: ActiveCall?
     func cancelAsk() { activeCall?.cancel() }
     private let queue = DispatchQueue(label: "com.interviewdesk.operations", qos: .userInitiated)
+    private let phoneQueue = DispatchQueue(label: "com.interviewdesk.phone", qos: .utility)
     init(entry: URL, runner: DeskRunner) {
         self.entry = entry.standardizedFileURL
         self.runner = runner
@@ -216,6 +218,13 @@ final class DeskBridge: NSObject, WKScriptMessageHandlerWithReply, WKNavigationD
         if op == "cancelAsk" {
             cancelAsk()
             replyHandler(["ok":true], nil)
+            return
+        }
+        if op == "phone" {
+            phoneQueue.async { [runner] in
+                let outcome = runner.call(input, phone: true)
+                DispatchQueue.main.async { replyHandler(outcome,nil) }
+            }
             return
         }
         if op == "ask" {

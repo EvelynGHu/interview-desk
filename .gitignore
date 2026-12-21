@@ -50,3 +50,10 @@ location.json
 *.webp
 !docs/images/overview.png
 !docs/example.pdf
+
+# Private pairing and local browser data
+access.json
+owner.sha
+latest.json
+.desk.lock
+sync.lock

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Local interview log. No mail, network, or scheduler. All dates are recording dates."""
 import argparse
-import fcntl
+from desk_lock import project_lock
 import json
 import os
 import sys
@@ -12,7 +12,8 @@ from pathlib import Path
 SENT = {"邀约已发": "邀约", "已请代转": "代转", "跟进已发": "跟进", "访纲已发": "访纲"}
 REPLY = {"收到回复", "索要访纲", "同意采访", "时间已约", "另约时间", "拒访"}
 STOP = {"暂停", "拒访", "已完成"}
-EVENTS = set(SENT) | REPLY | STOP | {
+PHASES = {"初访已完成", "准备追访"}
+EVENTS = set(SENT) | REPLY | STOP | PHASES | {
     "候选", "已联系", "已加好友", "邀约草拟", "访纲草拟", "备注", "恢复", "发送待核", "已核未发", "代转结束"
 }
 FIELDS = set("id name event role via thread ref action when next note".split())
@@ -25,6 +26,8 @@ def check(row, action):
         return row["stop"] + "，停止所有路径"
     if row["pending"]:
         return row["pending"] + "发送结果待核，先查已发送记录"
+    if row.get("phase") and action in ("邀约", "代转", "跟进"):
+        return "已进入访后阶段，先核对原采访记录和追访安排"
     if action in ("邀约", "代转") and (row["invite"] in ("已发", "已请代转") or
                                    row["reply"] or row["time"] or row["outline"] == "已发"):
         return "已发起联系、收到回应或已有安排，先查原对话"
@@ -48,7 +51,7 @@ def apply(rows, item):
         if not item.get("name"):
             raise ValueError("第一次登记需要 name")
         rows[who] = dict(name=item["name"], role="", via="", thread="", invite="", reply="",
-                         outline="", time="", next="", note="", stop="", pending="", follow=False)
+                         outline="", time="", next="", note="", stop="", pending="", follow=False, phase="")
     r = rows[who]
     if item.get("name", r["name"]) != r["name"]:
         raise ValueError("此 id 已对应另一姓名，先核实身份。别名可写进 role")
@@ -65,6 +68,11 @@ def apply(rows, item):
         raise ValueError("暂定时间请记在 note")
     if event in STOP:
         r["stop"] = event
+    elif event in PHASES:
+        # The old appointment and reply remain in the log, not on the active agenda.
+        r.update(phase=event, time="", reply="", next="")
+        if r["outline"] == "对方索要":
+            r["outline"] = ""
     elif event == "恢复":
         if not r["stop"]:
             raise ValueError("当前没有暂停项")
@@ -130,7 +138,8 @@ def table(rows):
     print("|---|---|---|---|---|---|---|---|---|")
     for who, r in rows.items():
         pending = r["pending"] + "发送待核" if r["pending"] else ""
-        state = "，".join(filter(None, (r["stop"], pending))) or r["next"]
+        phase = "已约追访" if r["phase"] and r["time"] else r["phase"]
+        state = "，".join(filter(None, (r["stop"], pending))) or "，".join(filter(None, (phase, r["next"])))
         invite = r["invite"] + ("，已跟进" if r["follow"] else "")
         cells = [who, (r["name"] + " " + r["role"]).strip(), r["via"], invite, r["reply"],
                  r["outline"], r["time"], state, r["note"]]
@@ -153,9 +162,7 @@ def run():
         a.project.mkdir(mode=0o700, parents=True, exist_ok=True)
     elif not path.is_file():
         raise ValueError("本选题没有进度记录，请核对工作目录")
-    lock = os.open(a.project, os.O_RDONLY)
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX if a.cmd == "record" else fcntl.LOCK_SH)
+    with project_lock(a.project, write=a.cmd == "record"):
         data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
         if not isinstance(data, list):
             raise ValueError("进度文件格式有误，请检查原件")
@@ -194,8 +201,6 @@ def run():
                 save(path, data)
         table(rows)
         return 0
-    finally:
-        os.close(lock)
 
 
 if __name__ == "__main__":

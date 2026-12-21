@@ -52,13 +52,20 @@ mkdir -p "$temp/Desk.iconset" "$target/MacOS" "$target/Resources/web" "$target/R
 compile "$src/icon.swift" -o "$temp/icon"
 "$temp/icon" "$temp/Desk.iconset"
 compile "$src/main.swift" -o "$target/MacOS/InterviewDesk"
+phone="$root/mobile/mac"
+mkdir -p "$target/Helpers" "$target/Resources/phone"
+compile "$phone/Seal.swift" -o "$target/Helpers/DeskSeal"
+codesign --force --sign - --timestamp=none "$target/Helpers/DeskSeal"
+cp "$phone/"{init.py,sync.py,snapshots.py} "$target/Resources/phone/"
+cp "$phone/"{phone-panel.css,phone-panel.js} "$target/Resources/web/"
 cp "$temp/Desk.icns" "$target/Resources/Desk.icns"
 for file in index.html app.js deskplus.js style.css; do
     cp "$src/web/$file" "$target/Resources/web/"
 done
-for file in desk.py harness.py assistant.py; do
+for file in desk.py desk_lock.py harness.py assistant.py; do
     cp "$scripts/$file" "$target/Resources/scripts/"
 done
+sed -i '' -e 's|</head>|  <link rel="stylesheet" href="phone-panel.css"><script src="phone-panel.js" defer></script></head>|' "$target/Resources/web/index.html"
 cat > "$target/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -70,8 +77,8 @@ cat > "$target/Info.plist" <<'PLIST'
   <key>CFBundleDisplayName</key><string>采访台</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-  <key>CFBundleVersion</key><string>3</string>
-  <key>CFBundleShortVersionString</key><string>1.2.1</string>
+  <key>CFBundleVersion</key><string>5</string>
+  <key>CFBundleShortVersionString</key><string>1.4</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSPrincipalClass</key><string>NSApplication</string>

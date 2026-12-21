@@ -1,10 +1,27 @@
 # 采访台 · Interview Desk
 
-给记者用的 Mac 工作台。按选题整理采访名单，点开一个人就能看到邀约、资料、访纲和上次聊到哪一步。
+给记者用的采访工作台。按选题整理采访名单，点开一个人就能看到邀约、资料、访纲和上次聊到哪一步。
 
 [看三页示例 PDF](docs/example.pdf)　·　[给 Codex 的安装手册](INSTALL.md)　·　[采访工作流](skills/interview-desk/SKILL.md)
 
 ![采访台中，动物法研究者希望先看访纲。左侧按进度分组，中间是可编辑的对外访纲，右侧显示下一步和联系记录。](docs/images/overview.png)
+
+## 选择打开方式
+
+| 设备 | 怎么启动 | 能做什么 |
+| --- | --- | --- |
+| Windows | 解压后双击 `Start-Interview-Desk.cmd` | 本机浏览器里整理选题、写稿和跟进采访 |
+| Linux、macOS | 运行 `sh start-desktop.sh` | 与 Windows 共用同一套桌面界面 |
+| Mac 原生应用 | 运行 `bash install.sh` | 另可选配本机 AI 助手、配对手机 |
+| 手机 | 在配置好个人站点的 Mac 上点「手机访问」，用相机扫码 | 外出查看和修改已同步的选题、登记进展 |
+
+桌面浏览器版需要 Python 3.10 或更新版本。详见 [Windows 和 Linux 启动说明](desktop/README.md) 与 [手机端独立部署和配对](mobile/README.md)。安装后默认离线使用。仓库不提供公共采访数据库。
+
+## 访后跟进
+
+在「记进展」选「初访已完成」，整理完「我的采访」再决定要不要追访。选「准备追访」后可以在私人笔记里列出追问，双方确认后登记追访时间。两种状态都会保留在待推进名单中。整轮结束时才选「采访已完成」。
+
+误点访后阶段时，点「最近记录」下的「撤回误记」。原记录改为备注，后续进展和稿件保留。多人同时更新时，保存前会核对当前受访者，其他联系人的更新不会阻断正常登记。
 
 ## 一次模拟采访
 
@@ -20,17 +37,18 @@
 python3 -B examples/demo.py "$HOME/Library/Application Support/InterviewDeskCommunity/采访工作"
 ```
 
-## 交给另一台 Mac 上的 Codex
+## 交给 Codex 或 Claude Code
 
 把仓库或解压后的文件夹交给 Codex，附上这句话即可。
 
-> 请按 INSTALL.md 安装采访台和配套 Skill。先检查环境，保留已有安装和采访资料。只在临时目录用模拟选题验收，不联系任何人。完成后告诉我从哪里打开。
+> 请按 INSTALL.md 确认我的系统，Mac 安装采访台和配套 Skill，Windows 或 Linux 启动本机浏览器版。先检查环境，保留已有安装和采访资料。只在临时目录用模拟选题验收，不联系任何人。完成后告诉我从哪里打开。
 
-需要 macOS 13 或更高版本、Swift 编译工具和 Python 3.10 以上版本。也可以在项目根目录运行 `bash install.sh`。应用和 Skill 可分开安装。
+Mac 原生应用需要 macOS 13 或更高版本、Swift 编译工具和 Python 3.10 以上版本。也可以在项目根目录运行 `bash install.sh`。应用和 Skill 可分开安装。
 
 ## 资料放在哪里
 
-- 选题保存在 `~/Library/Application Support/InterviewDeskCommunity/采访工作`。文件是本地明文，备份时请选自己信任的位置。
+- Mac 社区版选题保存在 `~/Library/Application Support/InterviewDeskCommunity/采访工作`。文件是本地明文，备份时请选自己信任的位置。
 - 基本编辑和进度管理可离线使用。应用不接管个人微信，不会自动联系任何人。
-- 「交给 Codex」可选用已登录的 Codex 或 Claude Code。确认前先看预览，选中的内容可能由外部服务处理。结果先作为建议展示。私人笔记和采访记录请留在各自的栏位里。
+- Mac 原生应用中的「交给 Codex」可选用已登录的 Codex 或 Claude Code。确认前先看预览，选中的内容可能由外部服务处理。结果先作为建议展示。私人笔记和采访记录请留在各自的栏位里。
 - 需要其他客户端接入时，可用 [本地接口说明](skills/interview-desk/references/harness.md) 限定可见选题。安装不会修改其他客户端配置。
+- 手机同步默认关闭。启用后，配对设备可以读写所有选题，包含联系渠道、采访记录和私人笔记。服务器保存加密副本。切勿分享配对码或把私有配置提交到仓库。

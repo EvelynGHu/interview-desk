@@ -1,0 +1,115 @@
+"""Loopback-only regression tests. No web browser, AI service or existing project data."""
+from http.client import HTTPConnection
+import json
+import os
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+from threading import Thread
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from launch import DeskServer, data_root
+
+
+class BrowserDesk(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory(prefix="browser-test-")
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve() / "工作 甲"
+        self.server = DeskServer(self.root)
+        self.addCleanup(self.server.server_close)
+        thread = Thread(target=self.server.serve_forever, args=(0.05,), daemon=True)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(self.server.shutdown)
+        self.ticket = self.server.ticket
+        self.auth = {"Authorization": "Bearer " + self.ticket, "Origin": self.server.origin,
+                     "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin"}
+
+    def send(self, method, path, body=None, headers=None):
+        conn = HTTPConnection(*self.server.server_address, timeout=4)
+        try:
+            conn.request(method, path, body, headers or {})
+            response = conn.getresponse()
+            self.assertEqual(response.getheader("Cache-Control"), "no-store")
+            self.assertIn("frame-ancestors 'none'", response.getheader("Content-Security-Policy"))
+            return response.status, response.read().decode("utf-8")
+        finally:
+            conn.close()
+
+    def post(self, obj, expected=200, path="/api", **headers):
+        status, text = self.send("POST", path, json.dumps(obj, ensure_ascii=False).encode(),
+                                 {**self.auth, **headers})
+        self.assertEqual(status, expected)
+        reply = json.loads(text)
+        self.assertEqual(reply["ok"], expected == 200)
+        return reply
+
+    def login(self):
+        res = self.post({}, path="/session")
+        self.assertNotEqual(self.ticket, res["session"])
+        self.post({}, 401, "/session")
+        self.post({"op": "state"}, 401)
+        self.auth["Authorization"] = "Bearer " + res["session"]
+
+    def test_web_assets(self):
+        self.assertEqual(self.server.server_address[0], "127.0.0.1")
+        for path in ("/", "/app.js", "/style.css", "/deskplus.js", "/bridge.js"):
+            status, text = self.send("GET", path)
+            self.assertEqual(status, 200)
+            self.assertNotIn(self.ticket, text)
+            self.assertNotIn(self.server.session, text)
+            if path == "/":
+                self.assertIn("connect-src 'self'", text)
+                self.assertLess(text.index('src="bridge.js"'), text.index('src="app.js"'))
+            if path == "/app.js":
+                self.assertIn("window.interviewDesktop.postMessage", text)
+                self.assertNotIn("window.webkit.messageHandlers.desk", text)
+        for path in ("/api", "/session", "/launch.py", "/../app/main.swift", "/?auth=x"):
+            self.assertEqual(self.send("GET", path)[0], 404)
+        self.assertEqual(self.send("GET", "/", headers={"Host": "invalid.example"})[0], 403)
+        self.assertEqual(self.send("GET", "/", headers={"Sec-Fetch-Site": "cross-site"})[0], 403)
+        self.assertFalse(self.root.exists())
+
+    def test_access(self):
+        self.post({}, 403, "/session", Origin="null")
+        self.post({}, 401, "/session", Authorization="Bearer other")
+        self.login()
+        self.post({}, 403, Host="other.example")
+        self.post({}, 403, Origin="http://127.0.0.1:1")
+        self.post({}, 403, **{"Sec-Fetch-Site": "cross-site"})
+        self.post({}, 401, Authorization="")
+        self.post({}, 400, **{"Content-Type": "text/plain"})
+        self.post({}, 400, **{"Content-Length": "3000000"})
+        self.post([], 400)
+        for op in ("ask", "cancelAsk", "open", "copy", "exec", "phone", "read", "send"):
+            self.post({"op": op}, 403)
+        self.assertFalse(self.root.exists())
+
+    def test_round_trip(self):
+        self.login()
+        with patch.dict(os.environ, {"INTERVIEW_DESK_ROOT": str(self.root)}):
+            self.assertEqual(data_root(), self.root)
+        self.assertEqual(self.post({"op": "state"})["projects"], [])
+        self.post({"op": "new", "project": "../escape"}, 400)
+        name = "示例选题"
+        state = self.post({"op": "new", "project": name})
+        state = self.post({"op": "add", "project": name, "name": "示例联系人", "rev": state["rev"]})
+        draft = {"op": "write", "project": name, "rev": state["rev"], "tab": "interview",
+                 "body": "访谈示例🌱\n保留第二行", "id": state["added"]}
+        self.post(draft)
+        self.post(draft, 400)
+        saved = self.post({"op": "state", "project": name})
+        self.assertEqual(saved["people"][0]["drafts"]["interview"], draft["body"])
+        self.assertNotIn("drafts", self.post({"op": "plan", "project": name})["people"][0])
+
+    def test_relative_path_rejected(self):
+        with patch.dict(os.environ, {"INTERVIEW_DESK_ROOT": "local"}):
+            with self.assertRaises(ValueError):
+                data_root()
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
