@@ -89,7 +89,7 @@ function pick(id,prefer=''){
   if(who!==id)bioMode="research";
   who=id;editingBio=false;
   const p=person();
-  tab=p?.stop?(prefer==='research'?'research':'private'):(prefer||p?.tab||'invite');
+  tab=p?.stop?(['research','chat'].includes(prefer)?prefer:'private'):(prefer||p?.tab||'invite');
   if(!prefer&&tab==='research'&&p?.label==='初访已完成')bioMode='interview';
   if(p?.stop)expanded=true;
   if(p)collapsed.delete(p.group);
@@ -119,6 +119,7 @@ function render(){
   $('#search').oninput=e=>{search=e.target.value;list()};
   facets();list();view();
   window.mountPhone?.();
+  window.mountConnect?.();
 }
 function list(){
   const q=search.trim().toLowerCase();
@@ -152,6 +153,7 @@ function view(){
     ${b('record',p.stop?'补充记录':'记进展','plus','lite')}</div>
     <div class="tabs">${Object.entries(tabs).map(([k,label])=>`<button type="button" data-tab="${k}" class="${k===tab?'active':''}" aria-pressed="${k===tab}">${k==='private'?ic('lock',14):''}${label}</button>`).join('')}</div>
     <div id="draft"></div><div id="bar"></div>`;
+  if(tab==='chat'&&window.mountConversation){context();$('#work').scrollTop=0;return}
   if(tab==='research'&&!editingBio)profile();else draft();context();$('#work').scrollTop=0;
 }
 function draft(){
@@ -226,11 +228,12 @@ function context(){
     <section class="sec"><h3>约访进度</h3><dl class="meter">${row('邀约',invite,'未登记',p.invite==='已发')}${p.phase?row('阶段',p.label,'',!p.stop):''}${!p.phase||p.reply?row('回复',p.reply,'未确认',!!p.reply&&p.reply!=='拒访'):''}${row('访纲',p.outline||(p.drafts.outline?'草稿':''),'未准备',p.outline==='已发')}${row(p.phase?'追访时间':'时间',p.time,'未约定',!!p.time)}</dl></section>
     <section class="sec timeline"><div class="row"><h3>最近记录</h3><div class="fill"></div>${b('history','全部 '+p.history.length,'right','')}</div>${timeline(p)}
       ${p.phase&&!p.stop&&!p.pending?b('undoPhase','撤回误记「'+p.phase+'」','','lite'):''}</section>`;
+  window.mountConversation?.(p);
 }
 
 let dirtySent=false;
 function signal(){
-  const value=!!(isDirty()||modal.open&&modal.dataset.change==='1');
+  const value=!!(isDirty()||modal.open&&modal.dataset.change==='1'||window.conversationDirty?.());
   if(value===dirtySent)return;
   dirtySent=value;
   window.webkit.messageHandlers.desk.postMessage({op:'dirty',value}).catch(()=>{});
@@ -318,6 +321,7 @@ function record(prefer=''){
   type.onchange=change;change();
 }
 async function action(a,el){
+  if(a==='assist'&&window.conversationRunning?.()){notify('请先等待「追问 AI」的回答，或返回对话停止提问。');return}
   if(a==='cancel'){dismiss();return}
   if(a==='stopAsk'){cancelAsk();return}
   if(a==='askNow'){askNow().catch(problem);return}

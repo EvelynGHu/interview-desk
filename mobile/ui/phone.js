@@ -52,7 +52,7 @@
       showUpdate(req,result);
       throw Error(req.op==='undoPhase'?'已显示最新记录，本次没有撤回。请核对后再操作。':'有新记录。你的内容还在，核对后再保存。');
     }
-    if(!result?.ok) throw new Error(result?.error || '没有收到 Mac 的确认，请检查连接。');
+    if(!result?.ok) throw new Error(result?.error || '没有收到保存确认，请检查连接。');
     return result;
   }
   async function write(payload) {
@@ -137,7 +137,7 @@
   function top(detail=false) {
     const start=detail
       ? `${button('back','名单','back','link back')}<div class="grow top-project truncate">${esc(title())}</div>`
-      : `<div class="brand grow">${icon('brand',32)}采访台${state?'<span class="sync-label">加密同步</span>':''}</div>${state?.project ? button('brief','选题卡','story') : ''}`;
+      : `<div class="brand grow">${icon('brand',32)}采访台${state?'<span class="sync-label">'+esc(window.deskSyncLabel||'加密同步')+'</span>':''}</div>${state?.project ? button('brief','选题卡','story') : ''}`;
     return `<header class="top"><div class="topbar">${start}${button('refresh','刷新','refresh','icon')}${!detail?button('exit','退出','exit','icon'):''}</div></header>`;
   }
   function choose(id,page='') {
@@ -163,7 +163,7 @@
     if(!cats.includes(category))category='';
     app.innerHTML=top()+`<main>
       <button type="button" data-do="projects" class="topic" aria-label="切换选题"><span>${esc(title())}</span>${icon('down',21)}</button>
-      ${!state.project ? '<div class="empty"><h2>还没有选题</h2><p>在 Mac 采访台新建选题后，点右上角刷新。</p></div>' : `
+      ${!state.project ? '<div class="empty"><h2>还没有选题</h2><p>请先在电脑上新建选题并同步。</p></div>' : `
       <div class="flex list-head"><h2 class="grow">采访名单<span class="count">${state.people.length}</span></h2>
         ${button('add','添加联系人','plus','primary')}
       </div>
@@ -403,7 +403,7 @@
         const clear=!f.body.trim();
         if(clear&&!confirm('确认清空这份内容吗？'))return;
         const d=await write({op:'write',id:p.id,tab:key,body:f.body,clear});
-        state=d;dismiss(true);choose(p.id,key);render();notify('已保存');
+        state=d;dismiss(true);choose(p.id,key);render();notify(window.deskSyncLabel==='我的网盘'?'修改已暂存，请存回网盘':'已保存');
       }, !(p.pending&&['invite','outline'].includes(key)));
     $('[name=body]',sheet).value=initial;
   }
@@ -442,7 +442,7 @@
       case 'dismiss':dismiss();break;
       case 'projects':switcher();break;
       case 'brief':brief();break;
-      case 'refresh':await reload();notify('已刷新');break;
+      case 'refresh':await reload();notify(window.deskSyncLabel==='我的网盘'?'已重新读取当前副本，查看新版请重新选择主文件':'已刷新');break;
       case 'clear':resetFilters();render();break;
       case 'add':add();break;
       case 'history':openSheet('进度记录 · '+p.name,historyList(p,true));break;

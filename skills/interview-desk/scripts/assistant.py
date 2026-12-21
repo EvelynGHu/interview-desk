@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import signal
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -30,6 +31,16 @@ def executable(provider):
             return str(path)
         raise Notice(f"请把 {key} 设置为 {name} 可执行文件的绝对路径。")
     candidates = []
+    if os.name == "nt":
+        found = shutil.which(provider + ".exe")
+        if found:
+            candidates.append(Path(found))
+        candidates.append(Path.home() / ".local" / "bin" / (provider + ".exe"))
+        # npm installs a .cmd shim. Invoke its packaged executable without cmd.exe.
+        npm = Path(os.environ.get("APPDATA", str(Path.home() / "AppData/Roaming"))) / "npm/node_modules/@openai/codex"
+        if provider == "codex":
+            for vendor in [npm, *(npm / "node_modules/@openai").glob("codex-win32-*")]:
+                candidates.extend((vendor / "vendor").glob("*-pc-windows-msvc/codex/codex.exe"))
     if provider == "codex":
         for root in APP_DIRS:
             candidates.extend((
@@ -75,6 +86,10 @@ def fail_if_cancelled():
 
 
 def kill_group(proc):
+    if os.name == "nt":
+        if proc.poll() is None:
+            proc.kill()
+        return
     try:
         os.killpg(proc.pid, signal.SIGKILL)
     except ProcessLookupError:
@@ -130,7 +145,7 @@ def failure(provider, logs):
                             "invalid authentication", "unauthorized", "please log in",
                             "run /login", "run claude auth login", "invalid api key",
                             "token has expired", "401 unauthorized", "login required")):
-        return Notice(f"请先在这台 Mac 上登录 {name}，再回到采访台重试。")
+        return Notice(f"请先在本机登录 {name}，再回到采访台重试。")
     if any(t in s for t in ("rate limit", "rate_limit", "usage limit", "too many requests",
                             "exceeded your quota", "429 ", "out of credits", "credit balance")):
         return Notice(f"{name} 当前的额度或请求次数受限，请稍后再试。")
@@ -205,6 +220,9 @@ def ask(req):
         # A Homebrew or npm command may invoke Node through /usr/bin/env.
         env = {"HOME": str(Path.home()), "PATH": "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin",
                "LANG": "zh_CN.UTF-8", "TMPDIR": tempfile.gettempdir()}
+        if os.name == "nt":
+            env.update({k: os.environ[k] for k in ("USERPROFILE", "SystemRoot", "APPDATA",
+                        "LOCALAPPDATA", "TEMP", "TMP", "PATH") if k in os.environ})
         argv = command(provider, search, work, env)
         env["PATH"] += os.pathsep + str(Path(argv[0]).parent)
         fail_if_cancelled()

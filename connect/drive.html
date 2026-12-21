@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="referrer" content="no-referrer">
+  <meta name="format-detection" content="telephone=no,email=no,address=no">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; base-uri 'none'; frame-src 'none'; form-action 'none'">
+  <meta name="theme-color" content="#fffefa">
+  <title>采访台 · 我的网盘</title>
+  <link rel="stylesheet" href="../mobile/ui/phone.css">
+  <link rel="stylesheet" href="drive.css">
+  <script src="../app/web/envelope.js" defer></script>
+  <script src="../mobile/ui/model.js" defer></script>
+  <script src="drive.js" defer></script>
+  <script src="../mobile/ui/phone.js" defer></script>
+</head>
+<body>
+  <main id="pairing">
+    <div class="drive-kicker">采访台　/　我的网盘</div>
+    <h1>打开采访资料</h1>
+    <p>从手机的「文件」中选择网盘里的 <b>InterviewDesk.idesk</b>。文件在本机解密，页面不会连接你的网盘账号。</p>
+    <form id="unlock" autocomplete="off">
+      <label>电脑同步的加密文件<input type="file" id="file" required></label>
+      <label>采访台同步口令<input type="password" id="password" autocomplete="off" required placeholder="与电脑端相同的口令"></label>
+      <button type="submit">解锁并打开</button>
+    </form>
+    <p id="failure" role="alert"></p>
+    <p class="hint">请确认这是你自己部署或信任的页面。修改后要把回传文件存到同一文件夹，等电脑合并后再打开新版。</p>
+  </main>
+  <div id="app"></div>
+  <aside id="return" hidden>
+    <div id="summary" role="status"></div>
+    <div class="flex">
+      <button type="button" class="primary" id="save" disabled>存回网盘</button>
+      <button type="button" class="link" id="download" disabled>下载文件</button>
+      <button type="button" class="link" id="done" hidden>已存好</button>
+    </div>
+  </aside>
+  <dialog id="sheet" aria-labelledby="sheet-title"></dialog>
+  <div id="notice" role="status" aria-live="polite" hidden></div>
+  <noscript>请启用 JavaScript 后再打开采访台。</noscript>
+</body>
+</html>

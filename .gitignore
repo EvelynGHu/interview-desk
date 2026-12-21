@@ -57,3 +57,7 @@ owner.sha
 latest.json
 .desk.lock
 sync.lock
+
+# Local drive envelopes and merge state
+*.idesk
+.desk-connect-*/

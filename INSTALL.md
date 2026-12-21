@@ -3,9 +3,11 @@
 先确认要在哪台设备上运行。已有文件夹时直接进入项目根目录。
 
 - **Windows** 参照[桌面浏览器版手册](desktop/README.md)，检查 Python 3.10 或更新版本，双击 `Start-Interview-Desk.cmd`。无需 Swift 或额外的 Python 包。
-- **Linux** 参照同一手册，运行 `sh start-desktop.sh`。本机浏览器版不会启动远程服务或本机 AI 助手。
-- **手机** 使用[独立部署和配对手册](mobile/README.md)。需要由使用者控制的 HTTPS 站点和 Mac 原生应用。默认不开通同步。用户只要求安装时不要部署服务器或同步采访资料。
+- **Linux** 参照同一手册，运行 `sh start-desktop.sh`。
+- **手机** 可在电脑顶栏「设备同步」选择[同一 Wi-Fi 扫码或我的网盘](connect/README.md)。Mac 原生版还可用「手机访问」[配对私人服务器](mobile/README.md)。已有配对和配置请保留。用户只要求安装时不要开启局域网访问、设置网盘或部署服务器。
 - **Mac** 可用本机浏览器版，或按下文安装原生应用和 Skill。原生版升级运行 `bash install.sh --update`。
+
+各桌面版都支持可选的「追问 AI」和「交给 Codex」，详见[助手使用说明](README.md#在受访者页追问-ai)。基本功能无需配置助手。验收时只用模拟资料，无需发起模型请求或开启同步。
 
 下文在当前用户的 Mac 上安装原生应用和配套 Skill，用临时目录里的模拟选题验收。已有采访资料不参与安装或测试。仅查看示例时直接打开 [示例 PDF](docs/example.pdf) 即可。
 
@@ -84,7 +86,8 @@ INTERVIEW_DESK_ROOT="$demo_root" "$HOME/Applications/采访台.app/Contents/MacO
 
 ## 4. 可选功能
 
-- **调用助手**。日常编辑无需登录。若要在应用中调用助手，先确认用户选择的 `codex` 或 `claude` 命令可用且已登录。应用会启动单独任务，不继承当前聊天。测试安装时无需发起模型请求。
+- **调用助手**。确认用户选择的 `codex` 或 `claude` 命令可用且已登录。应用会启动单独任务，不继承其他聊天窗口的记录。在「追问 AI」可点「查看提交内容」，核对所选资料和最近的问答节选。
+- **设备同步**。先确认用户选择的[网盘或同一 Wi-Fi 方式](connect/README.md)，并说明手机可读写的资料范围。网盘同步文件夹应与明文工作目录分开。若使用原有[私人服务器](mobile/README.md)，不要重新初始化或替换凭据。
 - **指定路径**。如访达找不到解释器，在终端用 `export INTERVIEW_DESK_PYTHON="$(command -v python3)"`，再从同一终端运行应用的可执行文件。助手程序可分别用 `INTERVIEW_DESK_CODEX`、`INTERVIEW_DESK_CLAUDE` 指定绝对路径。访达启动的应用不一定继承终端设置。自定义数据目录时，给应用和 Skill 指定相同的 `INTERVIEW_DESK_ROOT` 绝对路径。
 - **本机 MCP**。只在用户要求时配置。使用 stdio，限定到允许访问的选题。客户端可查看待办、读取指定对外稿和提交待审核建议。以下是临时示例的启动命令，运行后会等待客户端输入。
 

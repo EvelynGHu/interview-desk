@@ -67,14 +67,12 @@
       catch { throw new Error('浏览器未允许写入剪贴板，请选中文字后手动复制。'); }
     } else if (req.op === 'open') {
       openLink(req.url);
-    } else if (req.op === 'ask' || req.op === 'cancelAsk') {
-      throw new Error('浏览器版不调用 AI 助手。');
     } else {
       const writing = req.op !== 'state' && req.op !== 'plan';
       if (writing) writes++;
       try {
         if (!session) session = signIn().catch(err => { session = null; throw err; });
-        return await post('/api', await session, req);
+        return await post(req.op==='connect'?'/connect':'/api', await session, req);
       } finally {
         if (writing) writes--;
       }

@@ -84,8 +84,21 @@ class BrowserDesk(unittest.TestCase):
         self.post({}, 400, **{"Content-Type": "text/plain"})
         self.post({}, 400, **{"Content-Length": "3000000"})
         self.post([], 400)
-        for op in ("ask", "cancelAsk", "open", "copy", "exec", "phone", "read", "send"):
+        for op in ("ask", "connect", "open", "copy", "exec", "phone", "read", "send"):
             self.post({"op": op}, 403)
+        self.assertFalse(self.root.exists())
+
+    def test_opt_in(self):
+        self.login()
+        self.post({"op": "cancelAsk"})
+        self.post({"op": "state"}, 403, path="/connect")
+        self.post({"op": "connect", "action": "ask"}, 400, path="/connect")
+        status = self.post({"op": "connect", "action": "cloudStatus"}, path="/connect")
+        self.assertEqual(status["folder"], "")
+        with patch("assistant.ask", return_value="模拟回答") as mock:
+            req = {"op": "ask", "prompt": "模拟提问", "provider": "codex", "search": False}
+            self.assertEqual(self.post(req)["body"], "模拟回答")
+            mock.assert_called_once_with(req)
         self.assertFalse(self.root.exists())
 
     def test_round_trip(self):

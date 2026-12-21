@@ -1,0 +1,18 @@
+#connect-access{color:var(--pine);padding-inline:9px}
+#connect-access.connected:after{content:"";height:6px;width:6px;border-radius:50%;background:var(--pine)}
+#connect-access.attention{color:#a54125}
+#connect-panel [hidden],#link-state:empty{display:none}
+#connect-panel p{margin-top:10px;line-height:1.7;font-size:13px}
+#connect-panel .hint{font-size:12px}
+.link-sections,.link-row{display:flex;align-items:center;gap:7px}
+.link-sections{padding:4px;border-radius:11px;background:var(--side);margin:0 0 15px}
+.link-sections button{flex:1;color:var(--muted)}
+.link-sections button[aria-pressed=true]{background:white;color:var(--pine);box-shadow:0 1px 5px #1b403312}
+.link-row{margin-top:6px}
+.link-row button{flex:none}
+.link-note{margin-top:14px;background:var(--mint);padding:12px 15px;border-radius:9px;color:var(--pine);font-size:13px}
+.link-warning{color:#9c421e}
+.link-qr{display:block;width:min(225px,68%);margin:15px auto;image-rendering:pixelated}
+#link-state{color:var(--pine);overflow-wrap:anywhere}
+#link-content .actions{flex-wrap:wrap}
+@media(max-width:1050px){#top .tools{gap:4px}#top .btn{padding-inline:7px}#top{gap:13px}}

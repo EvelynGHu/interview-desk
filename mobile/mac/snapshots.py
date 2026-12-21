@@ -2,7 +2,6 @@
 from collections import defaultdict
 from contextlib import ExitStack
 from copy import deepcopy
-import fcntl
 import json
 import os
 from pathlib import Path
@@ -12,6 +11,9 @@ import unicodedata
 from uuid import uuid4
 
 import harness
+
+if os.name != "nt":  # Windows shares validate/merge; connect/cloud.py handles its file locks.
+    import fcntl
 
 
 class Conflict(Exception):

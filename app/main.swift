@@ -41,7 +41,7 @@ struct DeskRunner {
     }()
 
     // Finder and a shell can have different PATH values. Probe the Python runtime only once.
-    private static let python: URL? = {
+    fileprivate static let python: URL? = {
         let override = processEnvironment["INTERVIEW_DESK_PYTHON"]
         let paths = override.map { [$0] } ?? searchPath.map { $0 + "/python3" }
         var checked = Set<String>()
@@ -163,6 +163,8 @@ final class DeskBridge: NSObject, WKScriptMessageHandlerWithReply, WKNavigationD
     private var activeCall: ActiveCall?
     func cancelAsk() { activeCall?.cancel() }
     private let queue = DispatchQueue(label: "com.interviewdesk.operations", qos: .userInitiated)
+    private let connection = ConnectSession()
+    private let connectionQueue = DispatchQueue(label: "com.interviewdesk.connect", qos: .utility)
     private let phoneQueue = DispatchQueue(label: "com.interviewdesk.phone", qos: .utility)
     init(entry: URL, runner: DeskRunner) {
         self.entry = entry.standardizedFileURL
@@ -218,6 +220,24 @@ final class DeskBridge: NSObject, WKScriptMessageHandlerWithReply, WKNavigationD
         if op == "cancelAsk" {
             cancelAsk()
             replyHandler(["ok":true], nil)
+            return
+        }
+        if op == "connect" {
+            if payload["action"] as? String == "chooseFolder" {
+                let picker = NSOpenPanel()
+                picker.title = "选择网盘中的专用同步文件夹"
+                picker.canChooseDirectories = true
+                picker.canChooseFiles = false
+                picker.canCreateDirectories = true
+                picker.allowsMultipleSelection = false
+                let selected = picker.runModal() == .OK ? picker.url?.path : nil
+                replyHandler(["ok": true, "folder": selected ?? ""] as Payload, nil)
+            } else {
+                connectionQueue.async { [connection, runner] in
+                    let result = connection.call(input, python: DeskRunner.python, projects: runner.projects)
+                    DispatchQueue.main.async { replyHandler(result, nil) }
+                }
+            }
             return
         }
         if op == "phone" {
@@ -435,6 +455,21 @@ do {
     precondition(answer["ok"] as? Bool == false && answer["error"] is String)
     precondition(externalURL("https://example.org/article") != nil)
     precondition(externalURL("javascript:void(0)") == nil && externalURL("file:///") == nil)
+    let connections = ConnectSession(resources: bundle.resourceURL!)
+    let drive = runner.projects.deletingLastPathComponent().appendingPathComponent("Demo Folder")
+    try FileManager.default.createDirectory(at: drive, withIntermediateDirectories: true)
+    for op in ["cloudStatus", "cloudSet", "cloudRead"] {
+        let input = try JSONSerialization.data(withJSONObject: ["action": op, "folder": drive.path])
+        let reply = connections.call(input, python: DeskRunner.python, projects: runner.projects)
+        precondition(reply["ok"] as? Bool == true)
+        if op == "cloudRead" {
+            let local = reply["local"] as? Payload
+            precondition((local?["projects"] as? [Payload])?.count == 1)
+            let driveContents = try FileManager.default.contentsOfDirectory(atPath: drive.path)
+            precondition(driveContents.isEmpty)
+        }
+    }
+    print("PASS device bridge uses an isolated drive without auto-publishing")
     print("PASS embedded Python bridge, isolated project, UTF-8, saved drafts, invalid requests and URLs")
 } catch {
     FileHandle.standardError.write(Data(("自检失败。" + error.localizedDescription + "\n").utf8))

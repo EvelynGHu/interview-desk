@@ -1,0 +1,9 @@
+#pairing {padding-top:max(44px,10vh)}
+.drive-kicker{font-size:14px;color:var(--pine);font-weight:620;margin-bottom:15px}
+#pairing form{display:grid;gap:12px}
+#pairing input[type=file]{font-size:14px}
+#return{position:fixed;bottom:0;left:0;right:0;max-width:680px;margin:auto;background:var(--side);padding:10px var(--edge) var(--bottom);border-top:1px solid var(--line);z-index:3}
+#summary{font-size:13px;color:var(--pine);line-height:1.5}
+#return .flex{gap:18px;margin-top:6px;flex-wrap:wrap}
+body.drive-open #app{padding-bottom:calc(166px + var(--bottom))}
+body.drive-open #notice{bottom:calc(152px + var(--bottom))}

@@ -1,0 +1,11 @@
+#!/bin/bash
+# Copy only the named program assets, never a working folder or provider credentials.
+set -eu
+src=$(cd "$(dirname "$0")/.." && pwd -P)
+dest="$1/Resources"
+mkdir -p "$dest/connect/ui" "$dest/connect/vendor/segno" "$dest/scripts"
+cp "$src/connect/"{service.py,cloud.py,lan.py,lan-bridge.js} "$dest/connect/"
+cp "$src/connect/vendor/segno/"{__init__.py,encoder.py,consts.py,utils.py,writers.py,LICENSE} "$dest/connect/vendor/segno/"
+cp "$src/mobile/ui/"{index.html,phone.js,phone.css} "$dest/connect/ui/"
+cp "$src/app/web/"{connect.js,connect.css,envelope.js,conversation.js,conversation.css} "$dest/web/"
+cp "$src/skills/interview-desk/scripts/"{desk.py,desk_lock.py,harness.py} "$dest/scripts/"

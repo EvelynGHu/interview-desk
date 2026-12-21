@@ -51,7 +51,7 @@ target="$stage/Contents"
 mkdir -p "$temp/Desk.iconset" "$target/MacOS" "$target/Resources/web" "$target/Resources/scripts"
 compile "$src/icon.swift" -o "$temp/icon"
 "$temp/icon" "$temp/Desk.iconset"
-compile "$src/main.swift" -o "$target/MacOS/InterviewDesk"
+compile "$src/main.swift" "$root/app/Connect.swift" -o "$target/MacOS/InterviewDesk"
 phone="$root/mobile/mac"
 mkdir -p "$target/Helpers" "$target/Resources/phone"
 compile "$phone/Seal.swift" -o "$target/Helpers/DeskSeal"
@@ -66,6 +66,7 @@ for file in desk.py desk_lock.py harness.py assistant.py; do
     cp "$scripts/$file" "$target/Resources/scripts/"
 done
 sed -i '' -e 's|</head>|  <link rel="stylesheet" href="phone-panel.css"><script src="phone-panel.js" defer></script></head>|' "$target/Resources/web/index.html"
+bash "$root/connect/bundle.sh" "$target"
 cat > "$target/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -77,9 +78,10 @@ cat > "$target/Info.plist" <<'PLIST'
   <key>CFBundleDisplayName</key><string>采访台</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-  <key>CFBundleVersion</key><string>5</string>
-  <key>CFBundleShortVersionString</key><string>1.4</string>
+  <key>CFBundleVersion</key><string>6</string>
+  <key>CFBundleShortVersionString</key><string>1.5</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
+  <key>NSLocalNetworkUsageDescription</key><string>开启同一 Wi-Fi 扫码时，允许配对的手机连接这台电脑。</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSPrincipalClass</key><string>NSApplication</string>
 </dict></plist>
@@ -90,7 +92,7 @@ codesign --force --sign - --timestamp=none "$stage"
 codesign --verify --deep --strict --verbose=2 "$stage"
 
 if [[ "${1:-}" == "--selftest" ]]; then
-    compile -DBRIDGE_TEST "$src/main.swift" -o "$temp/BridgeTest"
+    compile -DBRIDGE_TEST "$src/main.swift" "$root/app/Connect.swift" -o "$temp/BridgeTest"
     test_root="$temp/Test Data/采访工作"
     INTERVIEW_DESK_ROOT="$test_root" "$temp/BridgeTest" "$stage" "$test_root"
 fi

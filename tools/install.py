@@ -25,13 +25,22 @@ SKILL_FILES = (
     "references/outreach.md", "references/reporting.md", "scripts/assistant.py",
     "scripts/desk.py", "scripts/desk_lock.py", "scripts/harness.py", "scripts/interview_mcp.py", "scripts/selftest.py",
 )
-APP_FILES = tuple("Contents/" + item for item in (
+APP_V14 = tuple("Contents/" + item for item in (
     "Info.plist", "MacOS/InterviewDesk", "_CodeSignature/CodeResources", "Resources/Desk.icns",
     "Resources/scripts/assistant.py", "Resources/scripts/desk.py", "Resources/scripts/desk_lock.py", "Resources/scripts/harness.py",
     "Resources/web/index.html", "Resources/web/app.js", "Resources/web/deskplus.js",
     "Resources/web/style.css",
     "Helpers/DeskSeal", "Resources/phone/sync.py", "Resources/phone/init.py",
     "Resources/phone/snapshots.py", "Resources/web/phone-panel.js", "Resources/web/phone-panel.css",
+))
+
+APP_FILES = APP_V14 + tuple("Contents/Resources/" + item for item in (
+    "connect/service.py", "connect/cloud.py", "connect/lan.py", "connect/lan-bridge.js",
+    "connect/ui/index.html", "connect/ui/phone.js", "connect/ui/phone.css",
+    "connect/vendor/segno/__init__.py", "connect/vendor/segno/encoder.py",
+    "connect/vendor/segno/consts.py", "connect/vendor/segno/utils.py",
+    "connect/vendor/segno/writers.py", "connect/vendor/segno/LICENSE",
+    "web/connect.js", "web/connect.css", "web/envelope.js", "web/conversation.js", "web/conversation.css",
 ))
 
 
@@ -49,7 +58,10 @@ def receipt(kind, folder, previous=None):
     files = APP_FILES if kind == "app" else SKILL_FILES
     # Earlier releases had no phone module or Windows lock helper.
     if previous is not None:
-        legacy = tuple(name for name in files if not name.endswith("desk_lock.py") and
+        old = APP_V14 if kind == "app" else SKILL_FILES
+        if isinstance(previous, dict) and set(previous) == set(old):
+            files = old
+        legacy = tuple(name for name in old if not name.endswith("desk_lock.py") and
                        not name.startswith(("Contents/Helpers/", "Contents/Resources/phone/",
                                             "Contents/Resources/web/phone-panel.")))
         if isinstance(previous, dict) and set(previous) == set(legacy):

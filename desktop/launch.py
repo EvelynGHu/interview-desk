@@ -9,6 +9,7 @@ import re
 import secrets
 from socketserver import TCPServer
 import stat
+import subprocess
 import sys
 import threading
 import webbrowser
@@ -19,10 +20,14 @@ if sys.version_info < (3, 10):
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
 sys.path.insert(0, str(REPO / "skills/interview-desk/scripts"))
+sys.path[:0] = [str(HERE), str(REPO / "connect"), str(REPO / "mobile/mac")]
 from harness import run
+from service import Service
+from ai import Assistant
 
 OPERATIONS = ("state", "plan", "new", "add", "brief", "write", "record", "archive", "undoPhase")
-MAX_BODY = 2 * 1024 * 1024  # Includes JSON escaping of a 300,000-character interview.
+MAX_BODY = 2 * 1024 * 1024
+MAX_SYNC = 48 * 1024 * 1024
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
        "img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; "
        "frame-ancestors 'none'; frame-src 'none'; form-action 'none'")
@@ -54,9 +59,11 @@ def assets():
     page = page.replace(b"connect-src 'none'", b"connect-src 'self'")
     page = page.replace(b'<script src="app.js"', b'<script src="bridge.js" defer></script>\n  <script src="app.js"')
     app = (web / "app.js").read_bytes().replace(b"window.webkit.messageHandlers.desk", b"window.interviewDesktop")
-    css = (web / "style.css").read_bytes() + b'\nbutton[data-do="assist"],button[data-do="again"]{display:none!important}\n'
+    css = (web / "style.css").read_bytes()
     return {
         "/": ("text/html", page),
+        **{"/" + name: ("text/css" if name.endswith(".css") else "text/javascript", (web / name).read_bytes())
+           for name in ("conversation.js", "conversation.css", "connect.js", "connect.css", "envelope.js")},
         "/style.css": ("text/css", css),
         "/bridge.js": ("text/javascript", (HERE / "bridge.js").read_bytes()),
         "/app.js": ("text/javascript", app),
@@ -88,9 +95,16 @@ class DeskServer(ThreadingHTTPServer):
         self.ticket = secrets.token_urlsafe(32)
         self.session = secrets.token_urlsafe(32)
         self.lock = threading.Lock()
+        self.service = Service(root, REPO / "mobile/ui")
+        self.assistant = Assistant()
         super().__init__(("127.0.0.1", 0), Handler)
         self.host = "127.0.0.1:" + str(self.server_port)
         self.origin = "http://" + self.host
+
+    def server_close(self):
+        self.assistant.cancel()
+        super().server_close()
+        self.service.close()
 
     def server_bind(self):
         # HTTPServer normally performs a reverse DNS lookup. We have a literal loopback address.
@@ -159,13 +173,13 @@ class Handler(BaseHTTPRequestHandler):
         self.respond(200, *asset)
 
     def do_POST(self):
-        if not self.local(True) or self.path not in ("/session", "/api"):
+        if not self.local(True) or self.path not in ("/session", "/api", "/connect"):
             return self.error(403, "请求来源不正确。")
         kind = self.header("Content-Type") or ""
         size = self.header("Content-Length") or ""
         if (not re.fullmatch(r"application/json(?:;\s*charset=utf-8)?", kind, re.I)
                 or "Transfer-Encoding" in self.headers or "Content-Encoding" in self.headers
-                or not re.fullmatch(r"[0-9]{1,8}", size) or not 0 < int(size) <= MAX_BODY):
+                or not re.fullmatch(r"[0-9]{1,8}", size) or not 0 < int(size) <= (MAX_SYNC if self.path == "/connect" else MAX_BODY)):
             return self.error(400, "请检查请求格式和文字长度。")
         auth = self.header("Authorization") or ""
         opening = self.path == "/session"
@@ -186,9 +200,28 @@ class Handler(BaseHTTPRequestHandler):
             return self.error(400, "请求格式不正确。")
         if opening:
             return self.reply(200, {"ok": True, "session": self.server.session})
-        if payload.get("op") not in OPERATIONS:
-            return self.error(403, "浏览器版只支持本机采访记录。")
         try:
+            op = payload.get("op")
+            if self.path == "/connect":
+                if op != "connect":
+                    return self.error(403, "请检查连接方式。")
+                if payload.get("action") == "chooseFolder":
+                    try:
+                        selected = subprocess.run(
+                            [sys.executable, "-I", "-B", "-S", "-X", "utf8", str(HERE / "pick_folder.py")],
+                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                            timeout=120, check=True,
+                        ).stdout.decode("utf-8").rstrip("\r\n")
+                    except (OSError, subprocess.SubprocessError):
+                        raise ValueError("选取窗口不可用，请复制网盘文件夹的完整路径并粘贴到输入框。") from None
+                    return self.reply(200, {"ok": True, "folder": selected})
+                return self.reply(200, self.server.service.run(payload))
+            if op == "ask" and payload.get("prompt"):
+                return self.reply(200, self.server.assistant.ask(payload))
+            if op == "cancelAsk":
+                return self.reply(200, self.server.assistant.cancel())
+            if op not in OPERATIONS:
+                return self.error(403, "未开放此操作。")
             project = payload.get("project", "")
             if not isinstance(project, str):
                 raise ValueError("请检查选题短名。")
