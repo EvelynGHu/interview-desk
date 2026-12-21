@@ -64,6 +64,23 @@ const repeat=[{id:'r',drafts:{private:'甲\n甲\n乙',origins_private:'aam'}}];
 const moved=deskLibraryWrite({op:'write',id:'r',tab:'private',body:'乙\n甲\n甲\n甲'},repeat);
 assert.equal(moved.origins,'maam');
 assert.deepEqual(deskLibraryEntries([]),[]);
+const annotated=[{id:'r',drafts:{private:'甲\n原文\n乙',origins_private:'mmm',
+  formats_private:'{"mine":[[2,4,15]]}'}}];
+const change=body=>deskLibraryWrite({op:'write',id:'r',tab:'private',body},annotated).formats;
+assert.equal(change('前言\n甲\n原文\n乙\n附录'),'{"mine":[[5,7,15]]}');
+assert.equal(change('新开头\n原文\n新结尾'),'{"mine":[[4,6,15]]}');
+assert.equal(change('甲\n替换\n乙'),'');
+const mixed=[{id:'r',drafts:{private:'AI 内容\n我的备注',origins_private:'am',
+  formats_private:'{"mine":[[0,2,17]],"ai":[[0,1,12]]}'}}];
+const views=deskLibraryEntries(mixed);
+assert.deepEqual(views.map(e=>e.runs),[[[0,1,12]],[[0,2,17]]]);
+let payload;
+window.deskFormat={open:({onSave})=>onSave([])};
+deskLibraryAnnotate(views[0],mixed,'私人笔记',req=>{payload=req});
+assert.equal(payload.body,mixed[0].drafts.private);
+assert.equal(payload.formats,'{"mine":[[0,2,17]]}');
+assert.equal(payload.formatOnly,true);
+assert.equal(deskLibraryWrite(payload,mixed),payload);
 """
             subprocess.run(["node", "-e", script], input=json.dumps(snap).encode(),
                            cwd=ROOT / "mobile/ui", check=True, timeout=15)

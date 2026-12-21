@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Run the local interview desk in a desktop browser. No third-party packages."""
 import argparse
+import base64
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -11,6 +12,7 @@ from socketserver import TCPServer
 import stat
 import subprocess
 import sys
+import tempfile
 import threading
 import webbrowser
 
@@ -28,29 +30,87 @@ from ai import Assistant
 OPERATIONS = ("state", "plan", "new", "add", "brief", "write", "record", "archive", "undoPhase")
 MAX_BODY = 2 * 1024 * 1024
 MAX_SYNC = 48 * 1024 * 1024
+MAX_IMAGE = 1_200_000
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
        "img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; "
        "frame-ancestors 'none'; frame-src 'none'; form-action 'none'")
 
 
+def app_support():
+    home = Path.home()
+    if os.name == "nt":
+        base = Path(os.environ.get("LOCALAPPDATA") or home / "AppData/Local")
+    elif sys.platform == "darwin":
+        base = home / "Library/Application Support"
+    else:
+        base = home / ".local/share"
+    return base / "InterviewDeskCommunity"
+
+
 def data_root():
     custom = os.environ.get("INTERVIEW_DESK_ROOT")
-    if custom is not None:
-        path = Path(custom)
-    else:
-        home = Path.home()
-        if os.name == "nt":
-            base = Path(os.environ.get("LOCALAPPDATA") or home / "AppData/Local")
-        elif sys.platform == "darwin":
-            base = home / "Library/Application Support"
-        else:
-            base = home / ".local/share"
-        path = base / "InterviewDeskCommunity/采访工作"
+    path = Path(custom) if custom is not None else app_support() / "采访工作"
     if not path.is_absolute() or str(path).startswith(("//", "\\\\")):
         raise ValueError("INTERVIEW_DESK_ROOT 需要本机文件夹的绝对路径。")
     if path.exists() and not path.is_dir():
         raise ValueError("资料路径已被同名文件占用，请指定其他文件夹。")
     return path.resolve()
+
+
+def checked_appearance(value):
+    if (not isinstance(value, dict) or set(value) != {"theme", "font", "shade", "blur", "image"}
+            or value["theme"] not in ("pine", "ocean", "sand", "plum")
+            or value["font"] not in ("default", "serif", "sans")
+            or type(value["shade"]) is not int or not 55 <= value["shade"] <= 94
+            or type(value["blur"]) is not int or not 0 <= value["blur"] <= 12):
+        raise ValueError("请检查外观设置。")
+    image = value["image"]
+    if image != "":
+        prefix = "data:image/jpeg;base64,"
+        try:
+            if not isinstance(image, str) or len(image) > MAX_IMAGE or not image.startswith(prefix):
+                raise ValueError()
+            raw = base64.b64decode(image[len(prefix):], validate=True)
+            if not raw.startswith(b"\xff\xd8\xff") or not raw.endswith(b"\xff\xd9"):
+                raise ValueError()
+        except ValueError:
+            raise ValueError("请重新选择一张有效的背景图。") from None
+    return value
+
+
+def appearance(root, request):
+    # The browser origin changes on every launch. Keep one local preference file
+    # outside the project tree, even when INTERVIEW_DESK_ROOT points to a drive.
+    folder = app_support() / "Browser"
+    path = folder / "appearance.json"
+    if (not folder.is_absolute() or str(folder).startswith(("//", "\\\\"))
+            or folder.parent.is_symlink() or folder.is_symlink() or path.is_symlink()
+            or folder.resolve().is_relative_to(root.resolve())
+            or (path.exists() and not path.is_file())):
+        raise ValueError("请检查本机外观设置目录。")
+    action = request.get("action")
+    if action == "load":
+        value = None
+        if path.exists():
+            if path.stat().st_size > MAX_BODY:
+                raise ValueError("外观设置文件过大，请恢复默认外观。")
+            value = checked_appearance(json.loads(path.read_text(encoding="utf-8")))
+        return {"ok": True, "value": value}
+    if action == "reset":
+        path.unlink(missing_ok=True)
+    elif action == "save":
+        value = checked_appearance(request.get("value"))
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        temp = tempfile.NamedTemporaryFile(dir=folder, delete=False, mode="w", encoding="utf-8")
+        try:
+            with temp:
+                json.dump(value, temp)
+            os.replace(temp.name, path)
+        finally:
+            Path(temp.name).unlink(missing_ok=True)
+    else:
+        raise ValueError("请重新选择外观操作。")
+    return {"ok": True}
 
 
 def assets():
@@ -66,7 +126,11 @@ def assets():
            for name in ("conversation.js", "conversation.css", "connect.js", "connect.css", "envelope.js")},
         "/style.css": ("text/css", css),
         "/bridge.js": ("text/javascript", (HERE / "bridge.js").read_bytes()),
+        "/format.js": ("text/javascript", (REPO / "mobile/ui/format.js").read_bytes()),
+        "/format.css": ("text/css", (REPO / "mobile/ui/format.css").read_bytes()),
         "/library.js": ("text/javascript", (REPO / "mobile/ui/library.js").read_bytes()),
+        "/appearance.js": ("text/javascript", (REPO / "mobile/ui/appearance.js").read_bytes()),
+        "/appearance.css": ("text/css", (REPO / "mobile/ui/appearance.css").read_bytes()),
         "/app.js": ("text/javascript", app),
         "/deskplus.js": ("text/javascript", (web / "deskplus.js").read_bytes()),
     }
@@ -217,6 +281,10 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError("选取窗口不可用，请复制网盘文件夹的完整路径并粘贴到输入框。") from None
                     return self.reply(200, {"ok": True, "folder": selected})
                 return self.reply(200, self.server.service.run(payload))
+            if op == "appearance":
+                with self.server.lock:
+                    result = appearance(self.server.root, payload)
+                return self.reply(200, result)
             if op == "ask" and payload.get("prompt"):
                 return self.reply(200, self.server.assistant.ask(payload))
             if op == "cancelAsk":

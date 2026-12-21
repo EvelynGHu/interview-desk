@@ -257,3 +257,6 @@ dialog{scrollbar-gutter:stable}
   .lib-controls .search{flex:1;min-width:170px}
   #lib-pages article{padding-block:15px}
 }
+.lib-meta .lib-annotate{flex:none;gap:4px;font-weight:550;border-radius:7px;padding:4px 8px;font-size:13px;background:var(--side);color:var(--pine)}
+.lib-meta .lib-annotate:hover{background:var(--mint)}
+@media(max-width:540px){.lib-meta{gap:6px}.lib-meta small{display:none}.lib-meta .lib-annotate{padding:6px}.lib-meta button{min-width:0}}

@@ -72,7 +72,12 @@ async function saveWithRevision(p,base){
       const currentEditor=before(who)?.drafts[tab], latestEditor=after(who)?.drafts[tab];
       if(currentEditor!==latestEditor)throw Error('当前稿件已在别处修改，请刷新后重试。');
     }
-    if((b.drafts[p.tab]||'')===p.body)return current;
+    if(p.formatOnly||['research','channel','private','interview'].includes(p.tab)){
+      const changed=['formats_','origins_'].some(prefix=>
+        (a.drafts[prefix+p.tab]||'')!==(b.drafts[prefix+p.tab]||''));
+      if(changed)throw Error('资料来源或标注已在别处修改，请刷新后核对。');
+    }
+    if(!p.formatOnly&&(b.drafts[p.tab]||'')===p.body)return current;
     if(a.drafts[p.tab]!==b.drafts[p.tab])throw Error('同一份文字已在别处修改。当前输入仍保留，请先复制，再刷新核对。');
   }
   if(p.op==='undoPhase'&&!stable(p.id))throw Error('此人的进展已变化。请刷新后重新选择要撤回的记录。');
@@ -123,7 +128,7 @@ async function reload(project='',keep=true,guard=null){
 function render(){
   $('#top').innerHTML=`<div class="brand">${ic('brand',33)}采访台</div><div class="divider"></div>
     <button type="button" class="story" data-do="switch"><span>${esc(data.title||'选择选题')}</span>${ic('down')}</button>
-    <div class="fill"></div><div class="tools">${b('refresh','','refresh','icon','刷新本机记录')}
+    <div class="fill"></div><div class="tools">${window.deskLook?.mount()||''}${b('refresh','','refresh','icon','刷新本机记录')}
     ${data.suggestions?.length?b('inbox','建议 '+data.suggestions.length,'spark','lite'):''}${data.project?b('library','资料库','library','lite')+b('brief','选题卡','story'):''}${b('new','新选题','plus','lite')}</div>`;
   $('#names').innerHTML=`<div class="listTop"><h2>采访名单 <span class="count">${data.people.length}</span></h2>
     ${data.project?b('add','','plus','icon add','添加联系人'):''}</div><div class="search">${ic('search')}
@@ -349,8 +354,9 @@ function context(){
 }
 
 let dirtySent=false;
+window.addEventListener('desk-format-change',()=>signal());
 function signal(){
-  const value=!!(isDirty()||modal.open&&modal.dataset.change==='1'||window.conversationDirty?.());
+  const value=!!(isDirty()||modal.open&&modal.dataset.change==='1'||window.conversationDirty?.()||window.deskFormat?.dirty());
   if(value===dirtySent)return;
   dirtySent=value;
   window.webkit.messageHandlers.desk.postMessage({op:'dirty',value}).catch(()=>{});
@@ -438,6 +444,7 @@ function record(prefer=''){
   type.onchange=change;change();
 }
 async function action(a,el){
+  if(a==='appearance')return window.deskLook.open();
   if(a==='assist'&&window.conversationRunning?.()){notify('请先等待「追问 AI」的回答，或返回对话停止提问。');return}
   if(a==='cancel'){dismiss();return}
   if(a==='stopAsk'){cancelAsk();return}
@@ -493,12 +500,12 @@ async function action(a,el){
 }
 document.addEventListener('click',async e=>{
   const el=e.target.closest('button');
-  if(!el||el.getAttribute('type')==='submit'||el.disabled||busy)return;
+  if(!el||el.closest('#appearance,#format-editor')||el.getAttribute('type')==='submit'||el.disabled||busy)return;
   busy=true;
   try{await action(el.dataset.do||'',el)}catch(err){problem(err)}finally{busy=false}
 });
 document.addEventListener('keydown',e=>{
-  if(modal.open||e.isComposing)return;
+  if(modal.open||$('#appearance')?.open||$('#format-editor')?.open||e.isComposing)return;
   if(e.key==='Escape'&&$('#library')&&!e.defaultPrevented&&!busy){
     if(e.target.id==='lib-search'&&e.target.value)return;
     e.preventDefault();$('[data-do=library]').click();return;
@@ -608,20 +615,24 @@ const library=(()=>{
     const i=text.toLowerCase().indexOf(q);
     return i<0?esc(text):esc(text.slice(0,i))+'<mark>'+esc(text.slice(i,i+q.length))+'</mark>'+esc(text.slice(i+q.length));
   }
-  function bodyText(excerpt,q,tab){
-    if(!['research','channel'].includes(tab))return highlight(excerpt,q);
+  function bodyText(excerpt,q,tab,runs,offset){
+    const styled=(value,pos)=>window.deskFormat?.render(value,runs,pos,q)??highlight(value,q);
+    if(!['research','channel'].includes(tab))return styled(excerpt,offset);
+    let next=offset;
     return excerpt.split('\n').map(line=>{
+      const pos=next;next+=line.length+1;
       const url=line.trim();
       if(/^https:\/\/[^\s<>"]+$/.test(url)&&!url.endsWith('…')){
         try{
           const parsed=new URL(url);
           if(!parsed.username&&!parsed.password){
-            const label=q&&url.toLowerCase().includes(q)?url:parsed.hostname.replace(/^www\./,'');
-            return `<button type="button" class="lib-url" data-url="${esc(url)}" title="${esc(url)}">${ic('arrow',14)}${highlight(label,q)}</button>`;
+            const annotated=runs.some(r=>r[1]>pos&&r[0]<pos+line.length);
+            const label=annotated||q&&url.toLowerCase().includes(q)?styled(line,pos):esc(parsed.hostname.replace(/^www\./,''));
+            return `<button type="button" class="lib-url" data-url="${esc(url)}" title="${esc(url)}">${ic('arrow',14)}${label}</button>`;
           }
         }catch{}
       }
-      return highlight(line,q);
+      return styled(line,pos);
     }).join('\n');
   }
   function article(row,i,q){
@@ -631,15 +642,17 @@ const library=(()=>{
     const truncate=body.length>360;
     const at=q?body.toLowerCase().indexOf(q):-1;
     const start=Math.max(0,Math.min(at-80,body.length-360));
-    const excerpt=!full&&truncate?(start?'…':'')+body.slice(start,start+360)+(start+360<body.length?'…':''):body;
+    const cut=!full&&truncate;
+    const excerpt=cut?body.slice(start,start+360):body;
     return `<article>
       <div class="lib-meta">
         <button type="button" data-do="lib-person" data-row="${i}" title="打开${esc(name)}的${types[tab]}">
           <strong>${highlight(name,q)}</strong>${ic('arrow',15)}</button>
         <small title="${esc(role)}">${highlight(role||'',q)}</small>
         <span>${ic(symbols[tab],14)}${types[tab]}</span>
+        <button type="button" class="lib-annotate" data-do="lib-annotate" data-row="${i}" title="标注这份资料">${ic('edit',14)}标注</button>
       </div>
-      <p>${bodyText(excerpt,q,tab)}</p>
+      <p>${cut&&start?'…':''}${bodyText(excerpt,q,tab,row.runs,cut?start:0)}${cut&&start+360<body.length?'…':''}</p>
       ${truncate?`<button type="button" class="lib-expand" data-do="lib-expand" data-item="${esc(key)}" data-row="${i}" aria-expanded="${full}">${full?'收起正文':'展开全文'}${ic('down',14)}</button>`:''}
     </article>`;
   }
@@ -684,6 +697,16 @@ const library=(()=>{
     if(a==='library'||a==='lib-close'){if(panel())leave(false);else show();return}
     if(!panel()||!el.isConnected)return;
     if(a==='lib-person'){openPerson(entries[el.dataset.row]);return}
+    if(a==='lib-annotate'){
+      const row=entries[el.dataset.row],project=data.project;
+      window.deskLibraryAnnotate(row,data.people,types[row.tab],async req=>{
+        if(data.project!==project)throw Error('选题已切换，请重新打开这条资料。');
+        const fresh=await write(req);
+        adopt(fresh,who,tab);
+        notify('标注已保存');
+      });
+      return;
+    }
     if(a==='lib-expand'){
       const key=el.dataset.item,i=+el.dataset.row;
       if(expandedRows.has(key))expandedRows.delete(key);else expandedRows.add(key);

@@ -27,7 +27,7 @@ QR_SECONDS = 5 * 60
 SESSION_SECONDS = 4 * 60 * 60
 MAX_BODY = 2 * 1024 * 1024
 OPS = ("state", "add", "record", "write", "undoPhase")
-CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; "
+CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
        "connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
 
 
@@ -98,6 +98,10 @@ def _assets(ui):
     page = re.sub(r"<!-- remote only -->.*?<!-- /remote only -->", "", page, flags=re.S)
     page = page.replace('<script src="model.js" defer></script>', '')
     return {"/": ("text/html", page.encode()),
+            "/appearance.js": ("text/javascript", (ui / "appearance.js").read_bytes()),
+            "/appearance.css": ("text/css", (ui / "appearance.css").read_bytes()),
+            "/format.js": ("text/javascript", (ui / "format.js").read_bytes()),
+            "/format.css": ("text/css", (ui / "format.css").read_bytes()),
             "/library.js": ("text/javascript", (ui / "library.js").read_bytes()),
             "/phone.css": ("text/css", (ui / "phone.css").read_bytes()),
             "/bridge.js": ("text/javascript", (HERE / "lan-bridge.js").read_bytes()),

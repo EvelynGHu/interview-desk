@@ -18,6 +18,13 @@ class BrowserDesk(unittest.TestCase):
         tmp = TemporaryDirectory(prefix="browser-test-")
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name).resolve() / "工作 甲"
+        self.support = self.root.parent / "测试设置"
+        support = patch("launch.app_support", return_value=self.support)
+        support.start()
+        self.addCleanup(support.stop)
+        self.start_server()
+
+    def start_server(self):
         self.server = DeskServer(self.root)
         self.addCleanup(self.server.server_close)
         thread = Thread(target=self.server.serve_forever, args=(0.05,), daemon=True)
@@ -56,7 +63,8 @@ class BrowserDesk(unittest.TestCase):
 
     def test_web_assets(self):
         self.assertEqual(self.server.server_address[0], "127.0.0.1")
-        for path in ("/", "/library.js", "/app.js", "/style.css", "/deskplus.js", "/bridge.js"):
+        for path in ("/", "/library.js", "/app.js", "/style.css", "/deskplus.js", "/bridge.js",
+                     "/appearance.js", "/appearance.css"):
             status, text = self.send("GET", path)
             self.assertEqual(status, 200)
             self.assertNotIn(self.ticket, text)
@@ -99,6 +107,49 @@ class BrowserDesk(unittest.TestCase):
             req = {"op": "ask", "prompt": "模拟提问", "provider": "codex", "search": False}
             self.assertEqual(self.post(req)["body"], "模拟回答")
             mock.assert_called_once_with(req)
+        self.assertFalse(self.root.exists())
+
+    def test_appearance(self):
+        load = {"op": "appearance", "action": "load"}
+        self.post(load, 401)
+        self.login()
+        self.post(load, 403, path="/connect")
+        self.assertIsNone(self.post(load)["value"])
+        self.assertFalse(self.support.exists())
+        save = dict(load, action="save")
+        value = dict(theme="plum", font="serif", shade=55, blur=12,
+                     image="data:image/jpeg;base64,/9j/4P/Z")
+        self.post(dict(save, value=value))
+        self.assertEqual(self.post(load)["value"], value)
+        self.assertEqual(self.send("GET", "/appearance.json")[0], 404)
+        # Fresh port and session, same preferences even with another project root.
+        first = self.server
+        self.assertFalse(self.root.exists())
+        self.root = self.root.parent / "另一个目录"
+        self.start_server()
+        self.assertNotEqual(first.server_port, self.server.server_port)
+        self.login()
+        self.assertEqual(self.post(load)["value"], value)
+        for field, invalid in (("font", "other"), ("theme", "other"), ("shade", 54), ("blur", True),
+                               ("image", "https://example.invalid/test.jpg"), ("image", "data:image/jpeg;base64,QQ=="),
+                               ("image", "data:image/jpeg;base64,/9j/" + "a" * 1_200_000 + "/9k=")):
+            self.post(dict(save, value={**value, field: invalid}), 400)
+        self.assertEqual(self.post(load)["value"], value)
+        no_photo = dict(value, theme="ocean", font="sans", image="", shade=94, blur=0)
+        with patch("launch.os.replace", side_effect=OSError):
+            self.post(dict(save, value=no_photo), 500)
+        self.assertEqual(self.post(load)["value"], value)
+        self.post(dict(save, value=no_photo))
+        self.assertEqual(self.post(load)["value"], no_photo)
+        self.post(dict(load, action="reset"))
+        self.assertIsNone(self.post(load)["value"])
+        self.assertEqual(list((self.support / "Browser").iterdir()), [])
+        self.assertFalse(self.root.exists())
+
+    def test_appearance_stays_outside_projects(self):
+        self.login()
+        with patch("launch.app_support", return_value=self.root / "某个选题"):
+            self.post({"op": "appearance", "action": "load"}, 400)
         self.assertFalse(self.root.exists())
 
     def test_round_trip(self):

@@ -214,3 +214,9 @@ body:has(#sheet[open]){overflow:hidden}
  .list-head .library-entry svg{display:none}
  .library .filters select{width:98px}
 }
+.library-item{position:relative}
+.library-item .library-card .flex{padding-right:63px}
+.library-item .library-card strong{flex-shrink:0}
+.library-item .lib-annotate{height:44px;padding:0 2px;position:absolute;right:0;top:6px;color:var(--pine);font-size:13px;gap:4px}
+@media(max-width:420px){.library-item .library-card .flex>.muted{display:none}.library-item .library-type{margin-left:auto}}
+@media(max-width:369px){.library-item .library-card strong{max-width:48%}.library-item .library-card .flex{gap:4px}}

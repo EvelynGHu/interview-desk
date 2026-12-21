@@ -164,6 +164,7 @@ final class DeskBridge: NSObject, WKScriptMessageHandlerWithReply, WKNavigationD
     func cancelAsk() { activeCall?.cancel() }
     private let queue = DispatchQueue(label: "com.interviewdesk.operations", qos: .userInitiated)
     private let connection = ConnectSession()
+    private let appearance = AppearanceStore(app: "InterviewDeskCommunity")
     private let connectionQueue = DispatchQueue(label: "com.interviewdesk.connect", qos: .utility)
     private let phoneQueue = DispatchQueue(label: "com.interviewdesk.phone", qos: .utility)
     init(entry: URL, runner: DeskRunner) {
@@ -183,6 +184,13 @@ final class DeskBridge: NSObject, WKScriptMessageHandlerWithReply, WKNavigationD
               trusted(message.webView?.url ?? message.frameInfo.request.url),
               let payload = message.body as? Payload, let op = payload["op"] as? String else {
             replyHandler(failure("无法识别采访台的请求。"), nil)
+            return
+        }
+        if op == "appearance" {
+            queue.async { [appearance] in
+                let result = appearance.call(payload)
+                DispatchQueue.main.async { replyHandler(result, nil) }
+            }
             return
         }
         if op == "dirty" {
@@ -284,6 +292,13 @@ final class DeskBridge: NSObject, WKScriptMessageHandlerWithReply, WKNavigationD
         cancelAsk()
         hasUnsavedChanges = false
         webView.reload()
+    }
+
+    func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor ([URL]?) -> Void) {
+        guard let window = webView.window, frame.isMainFrame, trusted(webView.url),
+              !parameters.allowsDirectories else { completionHandler(nil); return }
+        AppearanceStore.chooseImage(in: window, completion: completionHandler)
     }
 
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
@@ -424,6 +439,7 @@ guard CommandLine.arguments.count == 3,
       ProcessInfo.processInfo.environment["INTERVIEW_DESK_ROOT"] == CommandLine.arguments[2]
 else { fatalError("自检需要隔离的临时项目目录。") }
 let runner = try DeskRunner.installed(in: bundle)
+AppearanceStore.selfTest(in: runner.projects.deletingLastPathComponent())
 func testCall(_ request: Payload) throws -> Payload {
     let result = runner.call(try JSONSerialization.data(withJSONObject: request))
     guard result["ok"] as? Bool == true else {

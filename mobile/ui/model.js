@@ -13,6 +13,7 @@
   const events = new Set([...bridge, "候选", "邀约草拟", "访纲草拟", "发送待核"]);
   const fields = new Set("id name event role via thread ref action when next note".split(" "));
   const tabs = new Set(["invite", "outline", "private", "research", "channel", "interview", "roster"]);
+  const material = new Set(["interview", "research", "channel", "private"]);
   const edits = new Set(["new", "add", "record", "write", "brief", "undoPhase"]);
   const stale = "已有更新。请先保留手上的文字，再刷新查看新版。";
   const badData = "请检查进度或工作稿的文件格式";
@@ -41,6 +42,28 @@
     const val = strip(s);
     if (required) requireThat(val, "请填写必要信息");
     return val;
+  }
+
+  function checkFormats(raw, body) {
+    const error = "文字格式无效，请重新选择标记范围。";
+    requireThat(typeof raw === "string" && raw.length <= 120000, error);
+    if (!raw) return;
+    let groups;
+    try { groups = JSON.parse(raw); } catch { throw new Error(error); }
+    // Match harness.py, including duplicate source keys and decimal/exponent forms.
+    requireThat(object(groups) && !/\d[.eE]/.test(raw) &&
+      (raw.match(/:/g) || []).length === Object.keys(groups).length, error);
+    const limit = body.replace(/\r\n?/g, "\n").length;
+    for (const [source, ranges] of Object.entries(groups)) {
+      requireThat(["mine", "ai", "unknown"].includes(source) && Array.isArray(ranges), error);
+      let previous = 0;
+      for (const span of ranges) {
+        requireThat(Array.isArray(span) && span.length === 3 && span.every(Number.isInteger), error);
+        const [start, end, style] = span;
+        requireThat(previous <= start && start < end && end <= limit && style >= 1 && style <= 39, error);
+        previous = end;
+      }
+    }
   }
 
   function timestamp() {
@@ -269,9 +292,22 @@
       requireThat(!event || !r.stop, "已停止联系，只能补充内部材料");
       const draft = text(req, "body", tab === "interview" ? 300000 : 70000);
       if (tab === "roster") requireThat(["starred", "deferred", ""].includes(req.body), "请核对名单标记");
-      requireThat(draft || req.clear === true, "清空稿件需再次确认");
-      const fields = {...r.drafts, [tab]: draft ? req.body : ""};
-      if (["interview", "research", "channel", "private"].includes(tab)) {
+      const only = own(req, "formatOnly") ? req.formatOnly : false;
+      requireThat(typeof only === "boolean", "请核对文字格式操作。");
+      requireThat(only || draft || req.clear === true, "清空稿件需再次确认");
+      if (only) requireThat(own(req, "body") && req.body === r.drafts[tab], "资料正文已有变化，请刷新后重新标记。");
+      const fields = {...r.drafts};
+      if (!only) fields[tab] = draft ? req.body : "";
+      const key = "formats_" + tab;
+      if (only || own(req, "formats") || own(req, "expectedFormats")) {
+        requireThat(material.has(tab), "只能为内部资料设置文字格式。");
+        requireThat(typeof req.expectedFormats === "string" &&
+          req.expectedFormats === (own(r.drafts, key) ? r.drafts[key] : ""), "文字格式已有变化，请刷新后重新标记。");
+        checkFormats(req.formats, fields[tab]);
+        if (req.formats) fields[key] = req.formats;
+        else delete fields[key];
+      } else if (material.has(tab) && fields[tab] !== r.drafts[tab]) delete fields[key];
+      if (!only && material.has(tab)) {
         const field = "origins_" + tab;
         if (own(req, "origins") && draft) {
           const count = req.body.replace(/\r\n?/g, "\n").split("\n").length;

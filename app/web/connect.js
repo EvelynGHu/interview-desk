@@ -4,7 +4,7 @@
   const call=(action,fields={})=>request({op:'connect',action,...fields});
   const panel=()=>$('#connect-panel');
   const button=(act,label,cls='lite')=>`<button type="button" data-link="${act}" class="${cls}">${label}</button>`;
-  const unsafe=()=>!data||busy||inFlight||pendingAI||editingBio||isDirty();
+  const unsafe=()=>!data||busy||inFlight||pendingAI||editingBio||isDirty()||!!$('#format-editor');
   let active=false,session=null,last='',issue='',lan=false,watch,section='drive',refreshNeeded=false;
   const msg=(el,text)=>{if(el)el.textContent=text};
   const age=seconds=>seconds>60?Math.ceil(seconds/60)+' 分钟':seconds+' 秒';

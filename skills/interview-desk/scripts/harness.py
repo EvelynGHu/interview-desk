@@ -13,6 +13,7 @@ from uuid import uuid4
 from desk import apply, save, check, SENT, STOP, PHASES
 
 BODY = ("invite", "outline", "private", "research", "channel", "interview", "roster")
+MATERIAL = ("private", "research", "channel", "interview")
 LOG, TEXT, CARD = "进度.json", "工作稿.json", "选题卡.md"
 EDIT = ("new", "add", "record", "write", "brief", "archive", "undoPhase")
 BRIDGE_EVENTS = {"已加好友", "已联系", "收到回复", "索要访纲", "同意采访", "时间已约",
@@ -30,6 +31,32 @@ def text(req, key, limit=120, required=False):
     if required:
         require(val.strip(), "请填写必要信息")
     return val.strip()
+
+
+def check_formats(raw, body):
+    error = "文字格式无效，请重新选择标记范围。"
+    require(isinstance(raw, str) and len(raw) <= 120000, error)
+    if not raw:
+        return
+    try:
+        groups = json.loads(raw)
+    except (ValueError, RecursionError):
+        raise ValueError(error) from None
+    # Only the three source names may be strings. Counting separators rejects
+    # duplicate source keys that JSON decoders would silently overwrite.
+    require(isinstance(groups, dict) and raw.count(":") == len(groups)
+            and set(groups) <= {"mine", "ai", "unknown"}, error)
+    # DOM selection offsets count UTF-16 code units after newline normalization.
+    normalized = body.replace("\r\n", "\n").replace("\r", "\n")
+    limit = len(normalized.encode("utf-16-le")) // 2
+    for ranges in groups.values():
+        require(isinstance(ranges, list), error)
+        previous = 0
+        for span in ranges:
+            require(isinstance(span, list) and len(span) == 3 and all(type(n) is int for n in span), error)
+            start, end, style = span
+            require(previous <= start < end <= limit and 1 <= style <= 39, error)
+            previous = end
 
 
 def child(root, name):
@@ -234,10 +261,27 @@ def run(root, req):
                 draft = text(req, "body", 300000 if tab == "interview" else 70000)
                 if tab == "roster":
                     require(req.get("body") in ("starred", "deferred", ""), "请核对名单标记")
-                require(draft or req.get("clear") is True, "清空稿件需再次确认")
+                only = req.get("formatOnly", False)
+                require(isinstance(only, bool), "请核对文字格式操作。")
+                require(only or draft or req.get("clear") is True, "清空稿件需再次确认")
                 record = docs.setdefault(who, {})
-                value = req["body"] if draft else ""
-                if tab in ("interview", "research", "channel", "private"):
+                if only:
+                    require("body" in req and req["body"] == record.get(tab), "资料正文已有变化，请刷新后重新标记。")
+                value = req["body"] if draft or only else ""
+                key = "formats_" + tab
+                if only or "formats" in req or "expectedFormats" in req:
+                    require(tab in MATERIAL, "只能为内部资料设置文字格式。")
+                    require(isinstance(req.get("expectedFormats"), str)
+                            and req["expectedFormats"] == record.get(key, ""),
+                            "文字格式已有变化，请刷新后重新标记。")
+                    check_formats(req.get("formats"), value)
+                    if req["formats"]:
+                        record[key] = req["formats"]
+                    else:
+                        record.pop(key, None)
+                elif tab in MATERIAL and value != record.get(tab):
+                    record.pop(key, None)
+                if not only and tab in MATERIAL:
                     field = "origins_" + tab
                     if "origins" in req and value:
                         tags = req["origins"]
@@ -247,7 +291,8 @@ def run(root, req):
                         record[field] = tags
                     elif value != record.get(tab):
                         record.pop(field, None)
-                record[tab] = value
+                if not only:
+                    record[tab] = value
                 save(folder/TEXT,docs)
                 event = {"invite":"邀约草拟","outline":"访纲草拟"}.get(tab)
                 if draft and event and not any(x["event"] == event for x in rows[who]["history"]):

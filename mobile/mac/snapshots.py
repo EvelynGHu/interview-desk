@@ -86,7 +86,17 @@ def _docs(base, local, remote, prefer):
     for who in sorted(base.keys() | local.keys() | remote.keys()):
         b, l, r = (docs.get(who, {}) for docs in (base, local, remote))
         drafts = {}
-        for key in sorted(b.keys() | l.keys() | r.keys()):
+        keys = b.keys() | l.keys() | r.keys()
+        # Formatting offsets refer to one particular text and source layout.
+        # Include the base so removing the last annotation also stays atomic.
+        for tab in ("interview", "research", "channel", "private"):
+            if "formats_" + tab not in keys:
+                continue
+            group = (tab, "origins_" + tab, "formats_" + tab)
+            versions = ({k: row[k] for k in group if k in row} for row in (b, l, r))
+            drafts.update(_choose(*versions, prefer))
+            keys.difference_update(group)
+        for key in sorted(keys):
             value = _choose(b.get(key, _MISSING), l.get(key, _MISSING), r.get(key, _MISSING), prefer)
             if value is not _MISSING:
                 drafts[key] = value

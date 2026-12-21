@@ -68,7 +68,8 @@
     } else if (req.op === 'open') {
       openLink(req.url);
     } else {
-      const writing = req.op !== 'state' && req.op !== 'plan';
+      const writing = req.op !== 'state' && req.op !== 'plan' &&
+        !(req.op === 'appearance' && req.action === 'load');
       if (writing) writes++;
       try {
         if (!session) session = signIn().catch(err => { session = null; throw err; });

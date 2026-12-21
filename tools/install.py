@@ -44,7 +44,10 @@ APP_V15 = APP_V14 + tuple("Contents/Resources/" + item for item in (
 ))
 
 
-APP_FILES = APP_V15 + ("Contents/Resources/web/library.js", "Contents/Resources/connect/ui/library.js")
+APP_V16 = APP_V15 + ("Contents/Resources/web/library.js", "Contents/Resources/connect/ui/library.js")
+APP_FILES = APP_V16 + tuple("Contents/Resources/" + sub + "/" + name + "." + ext
+                            for sub in ("web", "connect/ui") for name in ("appearance", "format")
+                            for ext in ("css", "js"))
 
 
 def local_path(path):
@@ -61,8 +64,10 @@ def receipt(kind, folder, previous=None):
     files = APP_FILES if kind == "app" else SKILL_FILES
     # Earlier releases had no phone module or Windows lock helper.
     if previous is not None:
-        if kind == "app" and isinstance(previous, dict) and set(previous) == set(APP_V15):
-            files = APP_V15
+        if kind == "app" and isinstance(previous, dict):
+            for release in (APP_V15, APP_V16):
+                if set(previous) == set(release):
+                    files = release
         old = APP_V14 if kind == "app" else SKILL_FILES
         if isinstance(previous, dict) and set(previous) == set(old):
             files = old

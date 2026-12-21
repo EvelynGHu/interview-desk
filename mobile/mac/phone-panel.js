@@ -6,7 +6,7 @@
   let conflict = false, choiceToken = '', note = '', expires = 0, clock, watch;
 
   const panel = () => $('#phone-panel');
-  const unsafe = () => !data || busy || inFlight || pendingAI || editingBio || isDirty();
+  const unsafe = () => !data || busy || inFlight || pendingAI || editingBio || isDirty() || !!$('#format-editor');
   const snapshot = () => ({ data, project: data?.project, who, tab, category, search, bioMode });
   const safeToAdopt = s => !unsafe() && !modal.open && !conflict && !active &&
     !document.activeElement?.matches('textarea,input,select,[contenteditable]') &&

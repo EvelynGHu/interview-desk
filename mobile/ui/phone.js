@@ -60,6 +60,7 @@
         updateList(result.latest);
         throw Error('这位受访者的记录已有更新。已刷新名单，请核对后重新选择。');
       }
+      if(req.formatOnly)throw Error('这份资料已在别处修改，请刷新核对后再标注。');
       showUpdate(req,result);
       throw Error(req.op==='undoPhase'?'已显示最新记录，本次没有撤回。请核对后再操作。':'有新记录。你的内容还在，核对后再保存。');
     }
@@ -150,7 +151,7 @@
     const start=detail
       ? `${button('back',library&&focusId?'资料库':'名单','back','link back')}<div class="grow top-project truncate">${esc(title())}</div>`
       : `<div class="brand grow">${icon('brand',32)}采访台${state?'<span class="sync-label">'+esc(window.deskSyncLabel||'加密同步')+'</span>':''}</div>${state?.project ? button('brief','选题卡','story') : ''}`;
-    return `<header class="top"><div class="topbar">${start}${button('refresh','刷新','refresh','icon')}${!detail?button('exit','退出','exit','icon'):''}</div></header>`;
+    return `<header class="top"><div class="topbar">${start}${window.deskLook?.mount()||''}${button('refresh','刷新','refresh','icon')}${!detail?button('exit','退出','exit','icon'):''}</div></header>`;
   }
   function choose(id,page='') {
     focusId=id;
@@ -218,22 +219,22 @@
       }).join('')}</section>`;
     }).join('')||`<div class="empty">${icon('search',28)}<p>${state.people.length?'没有符合条件的人':'还没有联系人'}</p>${state.people.length?button('clear','清除筛选'):''}</div>`;
   }
-  function libraryCard(entry,q) {
+  function libraryCard(entry,q,index) {
     const {id,tab:key,name,role,body}=entry;
     const match=q?body.toLowerCase().indexOf(q):-1;
     if(q&&match<0&&![name,role].some(text=>text?.toLowerCase().includes(q)))return '';
     const start=Math.max(0,match-10),end=start+120;
     const excerpt=body.slice(start,end);
-    const hit=match-start;
-    const preview=hit<0?esc(excerpt):esc(excerpt.slice(0,hit))+'<mark>'+
-      esc(excerpt.slice(hit,hit+q.length))+'</mark>'+esc(excerpt.slice(hit+q.length));
-    return `<button type="button" class="library-card" data-person="${esc(id)}" data-page="${esc(key)}">
+    const preview=window.deskFormat?.render(excerpt,entry.runs,start,q)??esc(excerpt);
+    return `<div class="library-item"><button type="button" class="library-card" data-person="${esc(id)}" data-page="${esc(key)}">
       <span class="flex"><strong class="truncate">${esc(name)}</strong>
         <span class="grow muted truncate">${esc(role)}</span>
         <span class="library-type">${key==='private'?icon('lock',13):''}${libraryTypes[key]}</span>${icon('right',15)}
       </span>
       <span class="library-preview">${start?'…':''}${preview}${end<body.length?'…':''}</span>
-    </button>`;
+    </button>
+      <button type="button" class="lib-annotate" data-do="annotate" data-row="${index}" aria-label="标注${esc(name)}的${libraryTypes[key]}">${icon('edit',14)}标注</button>
+    </div>`;
   }
   function renderLibrary() {
     const entries=window.deskLibraryEntries(state.people);
@@ -253,10 +254,10 @@
     function results() {
       const q=library.query.trim().toLowerCase();
       const sections={mine:[],ai:[],unknown:[]};
-      for(const entry of entries) {
+      for(const [index,entry] of entries.entries()) {
         if(mine!==(entry.source==='mine'))continue;
         if(library.type!=='all'&&library.type!==entry.tab)continue;
-        const card=libraryCard(entry,q);
+        const card=libraryCard(entry,q,index);
         if(card)sections[entry.source].push(card);
       }
       const group=(source,title)=>{
@@ -407,7 +408,7 @@
     perform(()=>submitHandler(values));
   };
   window.addEventListener('beforeunload',e=>{
-    if(dirty) { e.preventDefault(); e.returnValue=''; }
+    if(dirty||window.deskFormat?.dirty()) { e.preventDefault(); e.returnValue=''; }
   });
   function switcher() {
     openSheet('切换选题',state.projects.map((name,i)=>
@@ -445,9 +446,11 @@
   history.scrollRestoration='manual';
   window.addEventListener('popstate',()=>{
     if(!focusId&&!library)return;
-    if(sheet.open||busy) {
+    const overlay=document.querySelector('#appearance[open],#format-editor[open]');
+    if(overlay||sheet.open||busy) {
       history.pushState(focusId?{person:true}:{library:true},'');
-      if(!busy)dismiss();
+      if(overlay){if(overlay.dispatchEvent(new Event('cancel',{cancelable:true})))overlay.close()}
+      else if(!busy)dismiss();
       return;
     }
     back();
@@ -559,6 +562,19 @@
     const p=current();
     switch(d.do) {
       case 'back':if(history.state?.person||history.state?.library)history.back();else back();break;
+      case 'appearance':await window.deskLook.open();break;
+      case 'annotate':{
+        const row=window.deskLibraryEntries(state.people)[Number(d.row)];
+        if(!row||!library)return;
+        const project=state.project;
+        window.deskLibraryAnnotate(row,state.people,libraryTypes[row.tab],async req=>{
+          if(!library||state.project!==project)throw Error('请在原选题中重新打开这条资料。');
+          const top=window.scrollY;
+          state=await write(req);renderLibrary();window.scrollTo(0,top);
+          notify(window.deskSyncLabel==='我的网盘'?'标注已暂存，请存回网盘':'标注已保存');
+        });
+        break;
+      }
       case 'library':openLibrary();break;
       case 'library-clear':library.query='';library.type='all';renderLibrary();break;
       case 'dismiss':dismiss();break;
