@@ -91,6 +91,8 @@ async function run(){
     const outline=await el('.draft').textContent();
     await view('outline');
     await action('jot');
+    assert(await el('#sheet textarea[name="body"]').evaluate(b=>b===document.activeElement),
+      'Quick notes should open ready for typing');
     await el('#sheet [name="body"]').fill('模拟私人追问');
     await submit();
     await action('copy');
@@ -170,7 +172,20 @@ async function run(){
     await tap('[data-group="wait"]');
     for(const menu of ['options','more-groups']){
       await action(menu);
-      await tap('#sheet [data-do="dismiss"]');
+      const close=el('#sheet [data-do="dismiss"]');
+      assert(await el('#sheet-title').evaluate(t=>t===document.activeElement&&getComputedStyle(t).outlineStyle==='none'),
+        'A tapped menu should focus its heading without painting an outline');
+      assert(await close.evaluate(b=>b.offsetWidth>=44&&b.offsetHeight>=44&&getComputedStyle(b).outlineStyle==='none'),
+        'Close must retain a large hit target without a focus box on open');
+      if(menu==='options'){
+        await el('#sheet').evaluate(d=>Promise.all(d.getAnimations().map(a=>a.finished)));
+        await view('plum-options');
+        await p.keyboard.press('Tab');
+        assert(await close.evaluate(b=>b.matches(':focus-visible')&&getComputedStyle(b).outlineStyle!=='none'),
+          'Tab should visibly focus the close button');
+        await p.keyboard.press('Enter');
+      }else await close.tap();
+      await el('#sheet').waitFor({state:'hidden'});
       assert.equal(await el('[data-group="wait"]').getAttribute('aria-pressed'),'true');
     }
     const only=el('#list .person');

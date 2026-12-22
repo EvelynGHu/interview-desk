@@ -275,7 +275,9 @@ body:has(#sheet[open]){overflow:hidden}
 #sheet form{display:flex;flex-direction:column;max-height:inherit;min-width:0}
 .sheet-top{padding:9px var(--edge);border-bottom:.5px solid var(--hairline);flex:none}
 .sheet-top h2{font-size:17px}
-.sheet-top .icon{margin-right:-10px}
+#sheet-title:focus{outline:none}
+.sheet-top .icon{margin-right:-10px;border-radius:50%}
+.sheet-top .icon:focus-visible{outline-offset:-8px}
 .sheet-body{overflow:auto;overscroll-behavior:contain;min-height:0;padding:18px var(--edge) var(--bottom)}
 .sheet-body label{display:block;color:var(--ink);font-weight:550;font-size:14px}
 .sheet-body label+label,.sheet-body .check,.sheet-body .hint+label,.sheet-body .hint+div,#extra:not(:empty),#later:not([hidden]),#extra:not(:empty)+label,#sheet-error:not(:empty){margin-top:15px}

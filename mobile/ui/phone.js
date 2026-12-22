@@ -563,12 +563,15 @@
   function openSheet(title,content,accept='',submit=null,allowCopy=false) {
     dirty=false; review=null; submitHandler=submit; notice.hidden=true;
     sheet.innerHTML=`<form autocomplete="off">
-      <div class="flex sheet-top"><h2 id="sheet-title" class="grow">${esc(title)}</h2>${button('dismiss','关闭','close','icon')}</div>
+      <div class="flex sheet-top"><h2 id="sheet-title" class="grow" tabindex="-1">${esc(title)}</h2>${button('dismiss','关闭','close','icon')}</div>
       <div class="sheet-body">${content}</div>
       <p id="sheet-error" class="error" role="alert"></p>
       ${submit?`<div class="sheet-actions">${allowCopy?button('copy-edit','复制修改','copy'):''}
         <button type="submit" class="primary">${esc(accept)}</button></div>`:''}
     </form>`;
+    // Start on the heading, leaving the close button as the first Tab stop.
+    // An editor that explicitly requests focus (e.g. quick notes) takes priority.
+    if(!$('[autofocus]',sheet))$('#sheet-title',sheet).autofocus=true;
     sheet.showModal();
   }
   function dismiss(force=false) {
