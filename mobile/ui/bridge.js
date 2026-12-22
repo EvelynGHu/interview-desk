@@ -289,7 +289,8 @@
     await store('delete');key=null;location.replace('/');
   };
   window.addEventListener('pageshow',event=>{
-    // A restored Safari tab can still contain text being edited in the library.
-    if(event.persisted&&!window.deskFormat?.dirty())location.reload();
+    if(!event.persisted||window.deskFormat?.dirty())return;
+    if(window.deskResume)window.deskResume();
+    else location.reload();
   });
 })();

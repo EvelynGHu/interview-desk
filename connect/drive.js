@@ -31,6 +31,9 @@
       $('pairing').hidden=true;
       document.body.classList.add('drive-open');
       $('return').hidden=false;
+      if(window.ResizeObserver)new ResizeObserver(()=>{
+        document.body.style.setProperty('--return-height',$('return').offsetHeight+'px');
+      }).observe($('return'));
       report('已打开网盘副本。修改后请在这里存回。');
       ready();
     }catch(err){$('failure').textContent=err.message}

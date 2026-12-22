@@ -102,6 +102,19 @@ class Mobile(unittest.TestCase):
         with self.assertRaises(server.Problem):
             store.dispatch(dict(op='head'), False, safari)
 
+    def test_interview_assets(self):
+        for page, prefix in ((ROOT/'ui/index.html', ''), (ROOT.parent/'connect/drive.html', '../mobile/ui/')):
+            html = page.read_text(encoding='utf-8')
+            self.assertIn(f'href="{prefix}field.css"', html)
+            for script in ('roster.js', 'field.js'):
+                self.assertLess(html.index(f'src="{prefix}{script}"'), html.index('phone.js"'))
+        for asset in ('roster.js', 'field.js', 'field.css'):
+            handler = Mock(path='/' + asset)
+            handler.server.web = ROOT / 'ui'
+            server.Handler.serve_file(handler)
+            mime = 'text/css' if asset.endswith('.css') else 'text/javascript'
+            handler.reply.assert_called_once_with(200, (ROOT/'ui'/asset).read_bytes(), mime + '; charset=utf-8')
+
     def test_home_screen_icon(self):
         handler = Mock(path='/icon.png?v=2')
         handler.server.web = ROOT / 'ui'

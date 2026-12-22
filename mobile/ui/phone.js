@@ -22,14 +22,17 @@
     lock:'M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3'
   };
   const icon = (name,size=18) => `<svg aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 24 24"><path d="${icons[name]}"/></svg>`;
-  const button = (action,label,glyph='',kind='link') => `<button type="button" class="${kind}" data-do="${action}" aria-label="${esc(label)}">${glyph?icon(glyph,kind==='icon'?20:17):''}${kind==='icon'?'':esc(label)}</button>`;
+  function button(action,label,glyph='',kind='link') {
+    const iconOnly=kind.split(' ').includes('icon');
+    return `<button type="button" class="${kind}" data-do="${action}" aria-label="${esc(label)}">${glyph?icon(glyph,iconOnly?20:17):''}${iconOnly?'':esc(label)}</button>`;
+  }
   const options = (items, selected, names={}) => items.map(k =>
     `<option value="${esc(k)}"${k===selected?' selected':''}>${esc(Object.hasOwn(names,k)?names[k]:k)}</option>`).join('');
   const field = (name,title,placeholder='',maxlength=180,required=false) =>
     `<label>${title}<input name="${name}" maxlength="${maxlength}" placeholder="${esc(placeholder)}"${required?' required':''}></label>`;
   const note = placeholder => `<label>简短记录<textarea name="note" rows="3" maxlength="1200" placeholder="${placeholder}"></textarea></label>`;
-  const groups = {starred:'星标受访者',todo:'待推进',booked:'已约时间',wait:'等回复',ref:'同行线索',pool:'可采访',closed:'已结束',deferred:'暂不考虑'};
-  const section = p => ['starred','deferred'].includes(p.drafts.roster)?p.drafts.roster:p.group;
+  const groups = {contacted:'已接触',starred:'星标受访者',todo:'待推进',booked:'已约时间',wait:'等回复',ref:'同行线索',pool:'可采访',closed:'已结束',deferred:'暂不考虑'};
+  const {section,buckets,filter:byGroup}=window.deskRoster;
   const tabs = {invite:'约访话术',outline:'访纲',research:'资料与采访'};
   const sub = {research:'公开资料',channel:'联系渠道',interview:'我的采访',private:'私人笔记'};
   const labels = {...tabs,...sub,roster:'名单标记'};
@@ -39,6 +42,19 @@
   const profile = key => Object.hasOwn(sub,key);
   let state, focusId='', tab='', search='', category='', filter='', listScroll=0;
   let library=null,libraryEditor=null;
+  // Session-only. No names, drafts, or source IDs in URLs, storage or history.
+  const visited=new Map();
+  let copied=null;
+  function rememberPosition() {
+    if(!current())return;
+    visited.delete(focusId);
+    visited.set(focusId,{tab,scroll:window.scrollY});
+    if(visited.size>8)visited.delete(visited.keys().next().value);
+  }
+  function dock(active){
+    const item=(action,label,glyph)=>`<button type="button" data-do="${action}" ${action===active?'aria-current="page"':''}>${icon(glyph,20)}${label}</button>`;
+    return `<nav class="dock main-dock" aria-label="主导航">${item('roster','名单','brand')}${item('library','资料库','folder')}${item('sticky','随手记','sticky')}</nav>`;
+  }
   const closeEditor=()=>!libraryEditor||libraryEditor.close();
   const folded = new Set(['closed','ref','deferred']);
   let busy=false, dirty=false, submitHandler, toastTimer, review;
@@ -63,7 +79,12 @@
         updateList(result.latest);
         throw Error('这位受访者的记录已有更新。已刷新名单，请核对后重新选择。');
       }
+      if(window.deskField.active())throw Error('记录有更新。请先复制本次采访内容，退出后刷新核对。');
       if(req.formatOnly||libraryEditor)throw Error('这份资料已在别处修改。请先复制保留你的文字，关闭编辑后刷新核对。');
+      if(req.op==='record'&&!sheet.open){
+        copied=null;updateList(result.latest);
+        throw Error('进展有更新，请核对最新记录后再登记。');
+      }
       showUpdate(req,result);
       throw Error(req.op==='undoPhase'?'已显示最新记录，本次没有撤回。请核对后再操作。':'有新记录。你的内容还在，核对后再保存。');
     }
@@ -151,6 +172,12 @@
     }
   }
   function top(detail=false) {
+    if(detail&&current())return `<header class="top"><div class="topbar detail-top">
+      ${button('back',library?'资料库':'名单','back','link back')}
+      <h1 class="grow truncate">${esc(current().name)}</h1>
+      ${button('refresh','刷新','refresh','icon')}
+      <button type="button" class="icon roster-more" data-more="${esc(focusId)}" aria-label="更多操作">${icon('more')}</button>
+    </div></header>`;
     const start=detail
       ? `${button('back',library&&focusId?'资料库':'名单','back','link back')}<div class="grow top-project truncate">${esc(title())}</div>`
       : `<div class="brand grow">${icon('brand',32)}采访台${state?'<span class="sync-label">'+esc(window.deskSyncLabel||'加密同步')+'</span>':''}</div>${state?.project ? button('brief','选题卡','story') : ''}`;
@@ -161,14 +188,14 @@
     const p=current();
     if(!p) { focusId='';return; }
     tab=page || (p.stop?'private':p.label==='初访已完成'?'interview':p.tab||'invite');
-    if(!library)folded.delete(section(p));
+    if(!library&&section(p)!=='deferred')folded.delete(section(p));
   }
   function resetFilters() { category='';filter='';search='';listScroll=0;library=null; }
   async function reload(project=state?.project||'') {
     const data=await request({op:'state',project});
     const same=state?.project===data.project;
     state=data;
-    if(!same) resetFilters();
+    if(!same){resetFilters();visited.clear();copied=null;}
     choose(same?focusId:'',same?tab:'');
     render();
     if(!same) window.scrollTo(0,0);
@@ -182,19 +209,15 @@
     app.innerHTML=top()+`<main>
       <button type="button" data-do="projects" class="topic" aria-label="切换选题"><span>${esc(title())}</span>${icon('down',21)}</button>
       ${!state.project ? '<div class="empty"><h2>还没有选题</h2><p>请先在电脑上新建选题并同步。</p></div>' : `
-      <div class="flex list-head"><h2 class="grow">采访名单<span class="count">${state.people.length}</span></h2>
-        ${button('library','资料库','folder','link library-entry')}
-        ${button('add','添加联系人','plus','primary')}
-      </div>
       <div class="filters roster-tools">
         <div class="search">${icon('search',19)}
           <input type="search" id="search" autocomplete="off" placeholder="${scope?'在「'+esc(scope)+'」中搜索':'搜姓名、机构或渠道'}" aria-label="搜索采访名单" value="${esc(search)}">
           <button type="button" id="category" class="${scope?'filtered':''}" data-do="categories" aria-label="按分类筛选，${esc(scope||'全部分类')}" aria-haspopup="dialog" aria-controls="sheet">${icon('chevrons',17)}</button>
         </div>
-        ${button('sticky','便利贴','sticky',state.sticky?.trim()?'link has-note':'link')}
+        ${button('add','添加联系人','plus','icon add-contact')}
       </div>
-      <nav class="chips" aria-label="按进度筛选"></nav><div id="list"></div>`}
-      </main>`;
+      <div id="recent"></div><nav class="chips" aria-label="按进度筛选"></nav><div id="list" aria-label="采访名单"></div>`}
+      </main>${state.project?dock('roster'):""}`;
     if(!state.project)return;
     $('#search').oninput=e=>{search=e.target.value;list()};
     list();
@@ -203,28 +226,55 @@
     const q=search.trim().toLowerCase();
     const shown=state.people.filter(p=>(category===null?!p.drafts.cat:!category||p.drafts.cat===category)&&[p.name,p.role,p.via,p.drafts.cat,p.drafts.channel,p.drafts.aliases].join(' ').toLowerCase().includes(q));
     const chips=$('.chips'),x=chips.scrollLeft;
-    const counts=Object.entries(groups).map(([group,label])=>[group,label,shown.filter(p=>section(p)===group)]);
+    const rowsByGroup=buckets(shown);
+    const counts=Object.entries(groups).map(([group,label])=>[group,label,group==='contacted'?rowsByGroup.contacted:byGroup(shown,group)]);
+    const filtered=filter||q||category!=='';
+    const recent=filtered?[]:[...visited.keys()].reverse().map(id=>shown.find(p=>p.id===id)).filter(p=>p&&!p.stop&&section(p)!=='deferred');
+    $('#recent').innerHTML=recent.length?`<span>最近</span>${recent.map(p=>`<button type="button" data-person="${esc(p.id)}"><span class="truncate">${esc(p.name)}</span></button>`).join('')}`:'';
     chips.innerHTML=[['','全部',shown],...counts].filter(([key,,rows])=>!key||key===filter||rows.length).map(([key,label,rows])=>
-      `<button type="button" data-group="${key}" aria-pressed="${key===filter}">${label}<span>${rows.length}</span></button>`).join('');
+      `<button type="button" data-group="${key}" aria-pressed="${key===filter}">${key==='starred'?'星标':label}${!key||filter===key?'<span>'+rows.length+'</span>':''}</button>`).join('');
     chips.scrollLeft=x;
-    $('#list').innerHTML=counts.map(([key,label,rows])=>{
+    $('#list').innerHTML=counts.map(([key,label,all])=>{
+      const rows=filter?all:rowsByGroup[key];
       if(!rows.length || filter && filter!==key)return '';
-      const hidden=folded.has(key)&&!q&&category===''&&!filter;
-      const head=`<button type="button" class="group-title" data-fold="${key}" aria-expanded="${!hidden}">${label}<span>${rows.length}</span>${icon(hidden?'right':'down',15)}</button>`;
-      return `<section class="group">${q||category!==''||filter?'<div class="group-title flex">'+label+' · '+rows.length+'</div>':head}${hidden?'':rows.map(p=>{
+      const hidden=folded.has(key)&&!filtered;
+      return `<section class="group ${key}">${filter?'':filtered?`<h2 class="group-title">${label}<span>${rows.length}</span></h2>`:`<button type="button" class="group-title" data-fold="${key}" aria-expanded="${!hidden}">${label}<span>${rows.length}</span>${icon(hidden?'right':'down',16)}</button>`}${hidden?'':rows.map(p=>{
         const desc=p.role||p.via||p.drafts.cat||'身份待核实';
         const status=p.group==='pool'&&p.drafts.cat?p.drafts.cat:p.label;
-        return `<div class="person-row">
+        const starred=p.drafts.roster==='starred',deferred=p.drafts.roster==='deferred';
+        return `<div class="row-wrap"><div class="person-row">
           <button type="button" class="person" data-person="${esc(p.id)}">
-            <span class="avatar c${state.people.indexOf(p)%4}" aria-hidden="true">${esc([...p.name][0])}${key==='starred'?icon('star',17):''}</span>
-            <span class="grow"><strong class="truncate">${esc(p.name)}</strong><small class="truncate">${esc(desc)}</small></span>
+            <span class="avatar c${state.people.indexOf(p)%4}">${esc([...p.name][0])}${starred?icon('star',17):''}</span>
+            <span class="grow"><strong class="truncate">${esc(p.name)}</strong><small class="truncate">${esc(p.time&&!p.stop?p.time+' · ':'')}${esc(desc)}</small></span>
             <span class="badge truncate ${esc(p.group)}">${esc(status)}</span>
           </button>
-          <button type="button" class="icon roster-more" data-more="${esc(p.id)}" aria-label="${esc(p.name)}的更多操作" aria-haspopup="dialog" aria-controls="sheet">${icon('more',22)}</button>
-        </div>`;
+          <button type="button" class="icon roster-more" data-more="${esc(p.id)}" aria-label="${esc(p.name)}的更多操作">${icon('more')}</button>
+        </div><div class="swipe" data-id="${esc(p.id)}" hidden>
+          ${button('row-record','记进展')}${button('starred',starred?'取消星标':'星标')}${button('deferred',deferred?'恢复考虑':'暂不考虑')}
+        </div></div>`;
       }).join('')}</section>`;
-    }).join('')||`<div class="empty">${icon('search',28)}<p>${state.people.length?'没有符合条件的人':'还没有联系人'}</p>${state.people.length?button('clear','清除筛选'):''}</div>`;
+    }).join('')||`<div class="empty">${icon('search',28)}<h2>没有符合条件的人</h2>${button('clear','清除筛选')}</div>`;
   }
+  // Swiping reveals buttons only. A gesture alone never changes a record.
+  let touch=null;
+  function reveal(row){
+    const old=$('.row-wrap.revealed');
+    if(old){old.classList.remove('revealed');$('.swipe',old).hidden=true}
+    if(row){row.classList.add('revealed');$('.swipe',row).hidden=false}
+  }
+  app.addEventListener('touchstart',e=>{
+    const row=e.target.closest('.row-wrap'),point=e.touches[0];
+    if(!row?.classList.contains('revealed'))reveal(null);
+    touch=row&&point.clientX>24&&e.touches.length===1?{row,x:point.clientX,y:point.clientY}:null;
+  },{passive:true});
+  app.addEventListener('touchend',e=>{
+    if(!touch)return;
+    const {row,x,y}=touch,point=e.changedTouches[0];
+    touch=null;
+    const dx=point.clientX-x;
+    if(Math.abs(dx)>48&&Math.abs(dx)>Math.abs(point.clientY-y)*1.6)reveal(dx<0?row:null);
+  },{passive:true});
+  app.addEventListener('touchcancel',()=>{touch=null});
   function libraryCard(entry,q,index) {
     const {id,tab:key,name,role,body}=entry;
     const match=q?body.toLowerCase().indexOf(q):-1;
@@ -283,7 +333,7 @@
         <select id="library-type" aria-label="按资料类型筛选">${options(Object.keys(libraryTypes),library.type,libraryTypes)}</select>
       </div>
       <div id="library-results"></div>
-    </main>`;
+    </main>${dock('library')}`;
     function results() {
       const q=library.query.trim().toLowerCase();
       const sections={mine:[],ai:[],unknown:[]};
@@ -324,30 +374,29 @@
   function rosterMenu(id) {
     const p=state.people.find(row=>row.id===id);
     if(!p)return;
-    const starred=section(p)==='starred',deferred=section(p)==='deferred';
+    const starred=p.drafts.roster==='starred',deferred=section(p)==='deferred';
     openSheet(p.name,`<div class="roster-menu" data-id="${esc(id)}">
+      ${button('row-record',p.stop?'补充记录':'记进展','plus')}
       ${button('starred',starred?'取消星标':'星标受访者','star',starred?'marked':'')}
       <button type="button" data-do="choose-category">${icon('folder',17)}设置分类<span class="truncate muted">${esc(p.drafts.cat||'未分类')}</span></button>
       ${button('deferred',deferred?'恢复考虑':'暂不考虑',deferred?'back':'aside','')}
-      <p class="hint">只调整名单分组，保留原有的约访进度和资料。</p>
     </div>`);
   }
   function updateList(latest) {
-    const top=window.scrollY,x=$('.chips').scrollLeft;
+    const top=window.scrollY,x=$('.chips')?.scrollLeft;
     dismiss(true);
     state=latest;
     render();
-    $('.chips').scrollLeft=x;
+    if($('.chips'))$('.chips').scrollLeft=x||0;
     window.scrollTo(0,top);
   }
-  async function setRoster(mark) {
-    const id=$('.roster-menu',sheet)?.dataset.id;
+  async function setRoster(mark,id) {
     const p=state.people.find(row=>row.id===id);
     if(!p)return;
     const body=p.drafts.roster===mark?'':mark;
     const result=await write({op:'write',id,tab:'roster',body,clear:!body});
     updateList(result);
-    const message=body?'已移至「'+groups[body]+'」':mark==='starred'?'已取消星标':'已恢复考虑';
+    const message=body==='starred'?'已加星标':body?'已移至「'+groups[body]+'」':mark==='starred'?'已取消星标':'已恢复考虑';
     notify(message+(window.deskSyncLabel==='我的网盘'?'，请存回网盘':''));
   }
   function historyList(p,all=false) {
@@ -367,22 +416,24 @@
       ['访纲',p.outline||(p.drafts.outline?'草稿':'未准备')],[p.phase?'追访时间':'采访时间',p.time||'未约定'],
       ['联系渠道',p.via||'未登记']
     ];
-    app.innerHTML=top(true)+`<main>
-      <section class="hero">
-        <div class="grow"><h1>${esc(p.name)}</h1><p class="muted">${esc(p.role||p.via||'身份待核实')}</p>
-          <button type="button" class="category-tag" data-do="choose-category" aria-label="设置受访者分类">
-            ${icon('folder',15)}<span class="truncate">${esc(p.drafts.cat||'设置分类')}</span>${icon('down',13)}
-          </button>
-        </div>
-        ${button('record',p.stop?'补充记录':'记进展','plus','primary')}
-      </section>
+    app.innerHTML=top(true)+`<main class="detail">
+      <div class="flex identity">
+        <p class="grow muted">${esc(p.role||p.via||'身份待核实')}</p>
+        <button type="button" class="category-tag" data-do="choose-category" aria-label="设置受访者分类">
+          <span class="truncate">${esc(p.drafts.cat||'设置分类')}</span>${icon('down',13)}
+        </button>
+      </div>
       <section class="progress">
-        <div class="flex"><h2 class="badge">${esc(p.label)}</h2>${p.time&&!p.stop?`<span class="hint">${esc(p.time)}</span>`:''}
-          <button type="button" data-do="progress" class="link" aria-expanded="false" aria-controls="details">约访进度${icon('down',15)}</button>
-        </div><p>${esc(prompt)}</p>
-        <dl id="details" hidden>${status.map(([label,value])=>`<dt>${label}</dt><dd>${esc(value)}</dd>`).join('')}</dl>
+        <div class="flex">
+          <button type="button" data-do="progress" class="link grow" aria-expanded="false" aria-controls="details">
+            <span class="badge">${esc(p.label)}</span><span class="hint truncate">${esc(p.time&&!p.stop?p.time:'约访进度')}</span>${icon('down',15)}
+          </button>
+          ${p.phase&&!p.stop&&!p.pending?button('undoPhase','撤回误记'):button('history','记录 '+p.history.length,'story')}
+        </div>
+        <div id="details" hidden><p>${esc(prompt)}</p>
+          <dl>${status.map(([label,value])=>`<dt>${label}</dt><dd>${esc(value)}</dd>`).join('')}</dl>
+        </div>
       </section>
-      ${p.phase&&!p.stop&&!p.pending?`<div class="undo-row flex"><span class="muted grow">最近标记「${esc(p.phase)}」</span>${button('undoPhase','撤回误记')}</div>`:''}
       <section id="document"></section>
       <section><div class="flex history-head"><h2 class="grow">最近记录</h2>${button('history','全部 '+p.history.length,'story')}</div>
         ${historyList(p)}</section>
@@ -422,11 +473,55 @@
     const desc=locked?'已归档':(tab==='private'||tab==='interview')?'仅自己可见':outbound&&p.pending?'发送结果待核':count+' 字';
     $('#document').innerHTML=`<nav class="tabs" aria-label="工作稿">${tabButtons(tabs,profile(tab)?'research':tab)}</nav>
       ${profile(tab)?`<nav class="subtabs" aria-label="资料分类">${tabButtons(sub,tab)}</nav>`:''}
-      <div class="doc-tools"><span class="muted grow">${desc}</span>
-        ${locked?'':button('edit','编辑','edit')}${copyable?button('copy','复制','copy'):''}
-      </div>
+      <div class="doc-info muted">${desc}</div>
       ${!body?`<p class="doc-empty">${locked?'本轮已结束。':hints[tab]}</p>`:
-        tab==='research'||tab==='channel'?material(body):`<div class="draft">${esc(body)}</div>`}`;
+        tab==='research'||tab==='channel'?material(body):`<div class="draft">${esc(body)}</div>`}
+      <div class="dock action-dock">
+        <div id="sent-prompt" hidden></div>
+        <nav aria-label="当前受访者操作">
+          ${locked?'':button('edit','编辑','edit')}
+          ${copyable?button('copy',tab==='invite'?'复制邀约':tab==='outline'?'复制访纲':'复制','copy'):''}
+          ${button('jot','随手记','sticky','icon')}
+          ${tab==='outline'&&!locked?button('field','开始采访','','primary'):button('record',p.stop?'补充记录':'记进展','plus','primary')}
+        </nav>
+      </div>`;
+    showCopyPrompt();
+  }
+
+  function showCopyPrompt(){
+    const box=$('#sent-prompt'),p=current();
+    if(!box||!p)return;
+    box.hidden=true;
+    if(!copied||copied.id!==p.id||p.pending||p.stop||!allowedEvents(p).includes(copied.event))return;
+    box.innerHTML=`<span class="grow truncate">已复制${sent[copied.event]}</span>
+      ${button('copied-sent','我已发送，记入进度')}${button('copied-skip','暂不登记','close','icon')}`;
+    box.hidden=false;
+  }
+
+  async function copyDraft(value) {
+    const id=focusId,event={invite:'邀约已发',outline:'访纲已发'}[tab];
+    const done=await copyText(value);
+    if(!done)return;
+    copied=event?{id,event}:null;
+    showCopyPrompt();
+    if($('#sent-prompt')&&!$('#sent-prompt').hidden)notice.hidden=true;
+  }
+
+  function startInterview(p) {
+    const base=state,scroll=window.scrollY;
+    window.deskField.open({person:p,project:base.project,
+      save:async body=>{
+        if(state!==base||current()!==p)throw Error('受访者资料有变动，请先保留本次记录。');
+        state=await write({op:'write',id:p.id,tab:'interview',body});
+      },
+      onClose:saved=>{
+        if(saved){
+          choose(p.id,'interview');render();
+          $('.draft')?.scrollIntoView({block:'end'});
+          notify(savedTip('已存入我的采访'));
+        }else window.scrollTo(0,scroll);
+      }
+    });
   }
 
   function openSheet(title,content,accept='',submit=null,allowCopy=false) {
@@ -453,7 +548,7 @@
     perform(()=>submitHandler(values));
   };
   window.addEventListener('beforeunload',e=>{
-    if(dirty||window.deskFormat?.dirty()) { e.preventDefault(); e.returnValue=''; }
+    if(dirty||window.deskFormat?.dirty()||window.deskField.dirty()) { e.preventDefault(); e.returnValue=''; }
   });
   function switcher() {
     openSheet('切换选题',state.projects.map((name,i)=>
@@ -477,12 +572,14 @@
   function enter(id,page) {
     if(library)library.scroll=window.scrollY;
     else listScroll=window.scrollY;
-    choose(id,page);
+    const previous=!page&&visited.get(id);
+    choose(id,page||previous?.tab);
     if(!current())return;
     history.pushState({person:true},'');
-    render();window.scrollTo(0,0);
+    render();window.scrollTo(0,previous?.scroll||0);
   }
   function back() {
+    rememberPosition();
     if(!focusId)library=null;
     choose('');render();
     window.scrollTo(0,library?.scroll??listScroll);
@@ -491,6 +588,10 @@
   history.scrollRestoration='manual';
   window.addEventListener('popstate',()=>{
     if(!focusId&&!library)return;
+    if(window.deskField.active()){
+      history.pushState({person:true},'');
+      window.deskField.close();return;
+    }
     const overlay=document.querySelector('#appearance[open],#format-editor[open]');
     if(overlay||sheet.open||busy) {
       history.pushState(focusId?{person:true}:{library:true},'');
@@ -643,9 +744,26 @@
     });
     $('[data-do=category-new]',panel).onclick=()=>editRow(rows[choices.length]);
   }
+  function jot(p){
+    const y=window.scrollY;
+    const initialTarget=tab==='interview'?'interview':'private';
+    openSheet('随手记',`<label>追加到<select name="target">
+        ${options(['private','interview','sticky'],initialTarget,{private:p.name+' · 私人笔记',interview:p.name+' · 我的采访',sticky:'选题便利贴'})}
+      </select></label>
+      <textarea name="body" required aria-label="随手记" placeholder="记下想法或需要追问的细节…" autofocus></textarea>`,
+      '保存',async f=>{
+        if(!f.body.trim())throw Error('请填写要记下的内容。');
+        const project=f.target==='sticky';
+        const original=project?state.sticky:current()?.drafts[f.target];
+        const body=(original?original+'\n\n':'')+f.body.trim();
+        const d=await write(project?{op:'sticky',body}:{op:'write',id:p.id,tab:f.target,body});
+        state=d;dismiss(true);render();window.scrollTo(0,y);
+        notify(savedTip('已追加到'+(project?'选题便利贴':sub[f.target])));
+      });
+  }
   function stickyNote() {
     const initial=state.sticky||'';
-    openSheet('选题便利贴',
+    openSheet('随手记 · 选题便利贴',
       '<p class="hint">这张便利贴属于当前选题，随选题同步。</p><label>内容<textarea name="body" placeholder="记下待核实的线索、采访安排或灵感"></textarea></label>',
       '保存',async f=>{
         if(f.body===initial){dismiss(true);return}
@@ -653,7 +771,8 @@
         const result=await write({op:'sticky',body:f.body});
         updateList(result);notify(savedTip('便利贴已保存'));
       },true);
-    $('[name=body]',sheet).value=initial;
+    const area=$('[name=body]',sheet);
+    area.value=initial;area.focus();area.setSelectionRange(initial.length,initial.length);area.scrollTop=area.scrollHeight;
   }
   function add() {
     openSheet('添加联系人',
@@ -695,7 +814,8 @@
       <div id="ack"></div>`;
     openSheet('记进展 · '+p.name,form,'记入进度',async f=>{
       const d=await write({op:'record',id:p.id,...f,confirm:f.confirm==='on'});
-      state=d;dismiss(true);choose(p.id);render();window.scrollTo(0,0);notify('已记入进度');
+      if(copied?.id===p.id&&copied.event===f.event)copied=null;
+      state=d;dismiss(true);choose(p.id);render();window.scrollTo(0,0);notify(savedTip('已记入进度'));
     });
     const select=$('[name=event]',sheet);
     const change=()=>{
@@ -734,7 +854,7 @@
   async function copyText(value) {
     if(!value.trim())return notify('这份内容还是空的。',true);
     if(navigator.clipboard?.writeText) {
-      try {await navigator.clipboard.writeText(value);notify('已复制，未发送');return;} catch {}
+      try {await navigator.clipboard.writeText(value);notify('已复制，未发送');return true;} catch {}
     }
     // iOS may deny clipboard writes on a local network. Keep the text selectable.
     const active=sheet.open;
@@ -752,6 +872,7 @@
     try {success=document.execCommand('copy');} catch {}
     if(success&&!active)dismiss(true);
     notify(success?'已复制，未发送':'请长按已选文字进行复制。',!success);
+    return success;
   }
   async function act(el) {
     const d=el.dataset;
@@ -759,19 +880,29 @@
       if(!closeEditor()||d.do==='back')return;
     }
     if(d.more)return rosterMenu(d.more);
-    if(d.do==='starred'||d.do==='deferred')return setRoster(d.do);
+    if(d.do==='starred'||d.do==='deferred')return setRoster(d.do,el.closest('[data-id]').dataset.id);
+    if(d.do==='row-record'){
+      const id=el.closest('[data-id]').dataset.id;
+      if(sheet.open)dismiss(true);
+      if(!current())enter(id);
+      return record(current());
+    }
     if(d.person)return enter(d.person,d.page);
     if(d.source){library.source=d.source;return renderLibrary();}
     if(d.project!==undefined){await reload(state.projects[Number(d.project)]);dismiss(true);return;}
     if(d.tab){tab=d.tab;showTab();return;}
-    if(d.group!==undefined){filter=d.group;list();return;}
+    if(d.group!==undefined){
+      filter=d.group;list();
+      $('.chips [aria-pressed=true]')?.scrollIntoView({block:'nearest',inline:'nearest'});return;
+    }
     if(d.fold){if(folded.has(d.fold)) folded.delete(d.fold);else folded.add(d.fold);list();return;}
     const p=current();
     switch(d.do) {
       case 'back':if(history.state?.person||history.state?.library)history.back();else back();break;
       case 'appearance':await window.deskLook.open();break;
       case 'annotate':return editInLibrary(el);
-      case 'library':openLibrary();break;
+      case 'roster':if(library)history.back();else window.scrollTo(0,0);break;
+      case 'library':if(library)window.scrollTo(0,0);else openLibrary();break;
       case 'library-clear':library.query='';library.type='all';renderLibrary();break;
       case 'dismiss':dismiss();break;
       case 'projects':switcher();break;
@@ -780,6 +911,16 @@
       case 'clear':resetFilters();render();break;
       case 'add':add();break;
       case 'sticky':stickyNote();break;
+      case 'field':startInterview(p);break;
+      case 'jot':jot(p);break;
+      case 'copied-skip':copied=null;showCopyPrompt();break;
+      case 'copied-sent':{
+        if(copied?.id!==p.id||p.pending||p.stop||!allowedEvents(p).includes(copied.event))return;
+        const event=copied.event;
+        if(!confirm('确认已经向「'+p.name+'」发出'+sent[event]+'？只登记进度。'))return;
+        state=await write({op:'record',id:p.id,event,confirm:true});
+        copied=null;render();notify(savedTip('已记入进度'));break;
+      }
       case 'categories':filterCategories();break;
       case 'choose-category':chooseCategory();break;
       case 'history':openSheet('进度记录 · '+p.name,historyList(p,true));break;
@@ -791,7 +932,7 @@
         choose(p.id);render();notify('已撤回误记，原记录已转为备注');break;
       }
       case 'edit':editor(p);break;
-      case 'copy':await copyText(p.drafts[tab]||'');break;
+      case 'copy':await copyDraft(p.drafts[tab]||'');break;
       case 'progress':{
         const box=$('#details');box.hidden=!box.hidden;
         el.setAttribute('aria-expanded',String(!box.hidden));break;
@@ -802,16 +943,24 @@
   function click(e) {
     const el=e.target.closest('button[type=button]');
     if(!el||el.closest('#format-editor')||busy)return;
+    if(el.closest('.revealed .person-row')){reveal(null);return;}
     if(el.dataset.do==='copy-progress'){
       const f=Object.fromEntries(new FormData($('form',sheet)));
       const peer=$('[name=intermediary]',sheet)?.selectedOptions[0]?.textContent;
       copyText([f.event,f.when,peer,f.via,f.note,f.next].filter(Boolean).join('\n')).catch(err=>notify(err.message,true));return;
     }
-    if(el.dataset.do==='copy-edit'){copyText($('[name=body]',sheet).value).catch(err=>notify(err.message,true));return;}
+    if(el.dataset.do==='copy-edit'){(focusId?copyDraft:copyText)($('[name=body]',sheet).value).catch(err=>notify(err.message,true));return;}
     perform(()=>act(el));
   }
   app.addEventListener('click',click);
   sheet.addEventListener('click',click);
+  // Keep the actual editor, scroll position and active tab on a bfcache return.
+  // When no sheet is open, reconcile against the same project before re-rendering.
+  window.deskResume=()=>{
+    if(!state||busy||sheet.open||libraryEditor||window.deskField.active()||document.querySelector('dialog[open]'))return;
+    const y=window.scrollY;
+    perform(async()=>{await reload();window.scrollTo(0,y)});
+  };
   (async()=>{
     await window.deskReady;
     app.innerHTML=top()+'<main><div class="empty" role="status">正在读取采访名单…</div></main>';

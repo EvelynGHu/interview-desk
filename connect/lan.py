@@ -103,6 +103,9 @@ def _assets(ui):
             "/format.js": ("text/javascript", (ui / "format.js").read_bytes()),
             "/format.css": ("text/css", (ui / "format.css").read_bytes()),
             "/library.js": ("text/javascript", (ui / "library.js").read_bytes()),
+            "/roster.js": ("text/javascript", (ui / "roster.js").read_bytes()),
+            "/field.js": ("text/javascript", (ui / "field.js").read_bytes()),
+            "/field.css": ("text/css", (ui / "field.css").read_bytes()),
             "/phone.css": ("text/css", (ui / "phone.css").read_bytes()),
             "/bridge.js": ("text/javascript", (HERE / "lan-bridge.js").read_bytes()),
             "/phone.js": ("text/javascript", (ui / "phone.js").read_bytes())}

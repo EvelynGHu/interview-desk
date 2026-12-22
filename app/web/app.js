@@ -27,7 +27,8 @@ let editingBio=false, category='', pendingAI=false, aiSerial=0;
 let data, who='', tab='invite', expanded=false, search='', inFlight, timer, toastTimer, modalSubmit, busy=false;
 const person=()=>data?.people.find(p=>p.id===who);
 const modal=$('#modal');
-const groups={starred:'星标受访者',todo:'待推进',booked:'已约时间',wait:'等回复',ref:'同行线索',closed:'已结束',pool:'可采访',deferred:'暂不考虑'};
+const groups={contacted:'已接触',starred:'星标受访者',todo:'待推进',booked:'已约时间',wait:'等回复',ref:'同行线索',closed:'已结束',pool:'可采访',deferred:'暂不考虑'};
+const rosterGroup=p=>window.deskRoster.section(p);
 let collapsed=new Set(['ref','deferred']);
 const tabs={invite:'约访话术',outline:'访纲',research:'资料与采访',private:'私人笔记'};
 const sent={'邀约已发':'邀约','访纲已发':'访纲','跟进已发':'跟进','已请代转':'代转'};
@@ -115,8 +116,8 @@ function pick(id,prefer=''){
 function adopt(d,target='',prefer=''){
   if(data?.project!==d.project){category='';collapsed.add('deferred');library.reset()}
   data=d;
-  const found=d.people.find(p=>p.id===target)||d.people.find(p=>rosterGroup(p)==='starred')||
-    d.people.find(p=>rosterGroup(p)!=='deferred')||d.people[0];
+  const found=d.people.find(p=>p.id===target)||window.deskRoster.buckets(d.people).contacted[0]||
+    d.people.find(p=>rosterGroup(p)==='starred')||d.people.find(p=>rosterGroup(p)!=='deferred')||d.people[0];
   pick(found?.id||'',found?.id===target?prefer:'');
   render();
 }
@@ -150,11 +151,6 @@ function render(){
   window.mountConnect?.();
   library.refresh();
   window.deskSticky?.mount();
-}
-// Roster marks only change the list. Keep the underlying interview stage and restrictions.
-function rosterGroup(p){
-  const mark=p.drafts.roster;
-  return mark==='starred'||mark==='deferred'?mark:p.group;
 }
 const moreButton=id=>[...document.querySelectorAll('[data-more]')].find(el=>el.dataset.more===id);
 let menuAnchor=null,menuScrollTop=0;
@@ -231,10 +227,12 @@ async function markPerson(el){
   const old=person();
   const result=await write({op:'write',tab:'roster',id,body:value,clear:!value});
   data=result;
-  if(!value){
-    collapsed.delete(target.group);
-    if(target.group==='closed')expanded=true;
+  if(value!=='deferred'){
+    const key=rosterGroup(data.people.find(p=>p.id===id));
+    collapsed.delete(key);
+    if(key==='closed')expanded=true;
   }
+  facets();
   list();
   // A revision retry can include unrelated edits made on another device.
   const comparable=p=>p&&JSON.stringify({...p,drafts:{...p.drafts,roster:''}});
@@ -245,26 +243,29 @@ async function markPerson(el){
     next.focus({preventScroll:true});
     if(value!=='deferred')next.scrollIntoView({block:'nearest'});
   }
-  const msg=value==='starred'?'已加入星标受访者':value==='deferred'?'已移到名单底部的「暂不考虑」':before==='starred'?'已取消星标':'已恢复考虑';
+  const msg=value==='starred'?'已加星标':value==='deferred'?'已移到名单底部的「暂不考虑」':before==='starred'?'已取消星标':'已恢复考虑';
   notify(target.name+' · '+msg);
 }
 function list(){
   closeRosterMenu();
   const q=search.trim().toLowerCase();
   const scrolly=$('#groups').scrollTop;
-  const people=data.people.filter(p=>(!category||(p.drafts.cat||NO_CAT)===category)&&[p.name,p.role,p.via,p.drafts.cat,p.drafts.channel,p.drafts.aliases].join(' ').toLowerCase().includes(q));
+  const scope=progressKey(category);
+  const people=data.people.filter(p=>(!category||scope||(p.drafts.cat||NO_CAT)===category)&&[p.name,p.role,p.via,p.drafts.cat,p.drafts.channel,p.drafts.aliases].join(' ').toLowerCase().includes(q));
+  const rows=scope?{[scope]:window.deskRoster.filter(people,scope)}:window.deskRoster.buckets(people);
   $('#groups').innerHTML=Object.entries(groups).map(([g,title])=>{
-    const pool=people.filter(p=>rosterGroup(p)===g);
-    if(!pool.length)return '';
+    const pool=rows[g];
+    if(!pool?.length)return '';
     const hidden=(!q&&!category)&&(g==='closed'?!expanded:collapsed.has(g));
-    const foldable=['closed','ref','pool','deferred'].includes(g)&&!q&&!category;
-    return (foldable?`<button type="button" class="group" data-do="toggle" data-fold="${g}" aria-expanded="${!hidden}">${ic(hidden?'right':'down',13)} ${title} <span>${pool.length}</span></button>`:
+    const foldable=['contacted','closed','ref','pool','deferred'].includes(g)&&!q&&!category;
+    return (foldable?`<button type="button" class="group ${g}" data-do="toggle" data-fold="${g}" aria-expanded="${!hidden}">${ic(hidden?'right':'down',13)} ${title} <span>${pool.length}</span></button>`:
         `<div class="group ${g}">${g==='starred'?ic('star',13):''}${title} <span>${pool.length}</span></div>`)+(hidden?'':pool.map(p=>{
       const info=p.role||p.via||'身份待补充';
       const label=p.label===groups[g]?(g==='pool'?p.drafts.cat||'':''):p.label;
+      const star=p.drafts.roster==='starred'?`<span class="starred" role="img" aria-label="星标受访者">${ic('star',13)}</span>`:'';
       return `<div class="roster-row">
         <button type="button" data-person="${esc(p.id)}" data-group="${p.group}" data-color="${data.people.indexOf(p)%3}" class="person ${who===p.id?'active':''}" aria-pressed="${p.id===who}">
-          <span class="letter">${esc([...p.name][0])}</span><span class="desc"><strong title="${esc(p.name)}">${esc(p.name)}</strong><small title="${esc(info)}">${esc(info)}</small>
+          <span class="letter">${esc([...p.name][0])}${star}</span><span class="desc"><strong title="${esc(p.name)}">${esc(p.name)}</strong><small title="${esc(info)}">${esc(info)}</small>
           ${label?`<span class="status" title="${esc(label)}">${esc(label)}</span>`:''}</span>
         </button>
         <button type="button" class="roster-more" data-do="more" data-more="${esc(p.id)}" title="${esc(p.name)}的更多操作" aria-label="${esc(p.name)}的更多操作" aria-haspopup="menu" aria-controls="roster-menu" aria-expanded="false"><svg width="18" height="16" viewBox="0 0 18 16" aria-hidden="true"><circle cx="3" cy="8" r="1.5"/><circle cx="9" cy="8" r="1.5"/><circle cx="15" cy="8" r="1.5"/></svg></button>
@@ -415,7 +416,7 @@ function openNew(){
   });
 }
 function openAdd(){
-  popup('添加联系人',field('姓名或公开昵称','name','姓名或昵称',true,80)+field('身份与机构','role','如产品负责人、媒体同行')+categoryField(category===NO_CAT?'':category)+field('联系渠道','via','如微信、公开主页或工作邮箱')+area('为什么想找这位','note','',3,'一句话记下对方能回答的问题'),'加入名单',async f=>{
+  popup('添加联系人',field('姓名或公开昵称','name','姓名或昵称',true,80)+field('身份与机构','role','如产品负责人、媒体同行')+categoryField(getCats().includes(category)?category:'')+field('联系渠道','via','如微信、公开主页或工作邮箱')+area('为什么想找这位','note','',3,'一句话记下对方能回答的问题'),'加入名单',async f=>{
     const d=await write({op:'add',name:f.name,role:f.role,via:f.via,note:f.note,cat:chosenCategory(f)});
     search='';category='';adopt(d,d.added);notify('已添加，仅登记为候选');
   });

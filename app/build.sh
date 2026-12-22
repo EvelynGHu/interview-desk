@@ -78,8 +78,8 @@ cat > "$target/Info.plist" <<'PLIST'
   <key>CFBundleDisplayName</key><string>采访台</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-  <key>CFBundleVersion</key><string>13</string>
-  <key>CFBundleShortVersionString</key><string>1.8.3</string>
+  <key>CFBundleVersion</key><string>14</string>
+  <key>CFBundleShortVersionString</key><string>1.9.0</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSLocalNetworkUsageDescription</key><string>开启同一 Wi-Fi 扫码时，允许配对的手机连接这台电脑。</string>
   <key>NSHighResolutionCapable</key><true/>

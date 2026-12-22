@@ -141,6 +141,7 @@ def assets():
         "/format.js": ("text/javascript", (REPO / "mobile/ui/format.js").read_bytes()),
         "/format.css": ("text/css", (REPO / "mobile/ui/format.css").read_bytes()),
         "/library.js": ("text/javascript", (REPO / "mobile/ui/library.js").read_bytes()),
+        "/roster.js": ("text/javascript", (REPO / "mobile/ui/roster.js").read_bytes()),
         "/appearance.js": ("text/javascript", (REPO / "mobile/ui/appearance.js").read_bytes()),
         "/appearance.css": ("text/css", (REPO / "mobile/ui/appearance.css").read_bytes()),
         "/app.js": ("text/javascript", app),

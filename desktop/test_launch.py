@@ -63,7 +63,7 @@ class BrowserDesk(unittest.TestCase):
 
     def test_web_assets(self):
         self.assertEqual(self.server.server_address[0], "127.0.0.1")
-        for path in ("/", "/library.js", "/app.js", "/style.css", "/deskplus.js", "/bridge.js",
+        for path in ("/", "/library.js", "/roster.js", "/app.js", "/style.css", "/deskplus.js", "/bridge.js",
                      "/appearance.js", "/appearance.css"):
             status, text = self.send("GET", path)
             self.assertEqual(status, 200)
@@ -71,6 +71,7 @@ class BrowserDesk(unittest.TestCase):
             self.assertNotIn(self.server.session, text)
             if path == "/":
                 self.assertIn("connect-src 'self'", text)
+                self.assertLess(text.index('src="roster.js"'), text.index('src="app.js"'))
                 self.assertLess(text.index('src="bridge.js"'), text.index('src="app.js"'))
             if path == "/app.js":
                 self.assertIn("window.interviewDesktop.postMessage", text)

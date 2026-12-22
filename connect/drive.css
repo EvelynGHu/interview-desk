@@ -7,3 +7,10 @@
 #return .flex{gap:18px;margin-top:6px;flex-wrap:wrap}
 body.drive-open #app{padding-bottom:calc(166px + var(--bottom))}
 body.drive-open #notice{bottom:calc(152px + var(--bottom))}
+/* Keep the return-file controls reachable, including multi-line status messages. */
+body.drive-open #return{bottom:0;padding-bottom:var(--bottom)}
+body.drive-open .dock{bottom:var(--return-height,140px);padding-bottom:8px}
+body.drive-open #app:has(.dock){padding-bottom:calc(88px + var(--return-height,140px))}
+body.drive-open #app:has(#sent-prompt:not([hidden])){padding-bottom:calc(140px + var(--return-height,140px))}
+body.drive-open:has(.dock) #notice{bottom:calc(70px + var(--return-height,140px))}
+body.drive-open:has(#sent-prompt:not([hidden])) #notice{bottom:calc(121px + var(--return-height,140px))}

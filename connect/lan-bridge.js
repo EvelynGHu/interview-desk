@@ -80,5 +80,9 @@
       explain('此标签页已退出。请在电脑上确认局域网访问已关闭。');
     }
   };
-  window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
+  window.addEventListener('pageshow',event=>{
+    if(!event.persisted||window.deskFormat?.dirty())return;
+    if(window.deskResume)window.deskResume();
+    else location.reload();
+  });
 })();

@@ -106,11 +106,17 @@ class Phone(unittest.TestCase):
         self.assertFalse(self.info()["qr"])
 
     def test_authentication(self):
-        for path in ("/", "/format.css", "/format.js", "/appearance.css", "/appearance.js", "/library.js", "/phone.js", "/phone.css", "/bridge.js"):
+        for path in ("/", "/format.css", "/format.js", "/appearance.css", "/appearance.js", "/library.js",
+                     "/roster.js", "/field.js", "/field.css", "/phone.js", "/phone.css", "/bridge.js"):
             status, body = self.request("GET", path)
             self.assertEqual(status, 200)
             self.assertNotIn(demo.PROJECT, body)
             self.assertNotIn(self.ticket, body)
+            if path == "/":
+                self.assertNotIn('src="model.js"', body)
+                self.assertIn('href="field.css"', body)
+                for script in ("roster.js", "field.js"):
+                    self.assertLess(body.index(f'src="{script}"'), body.index('src="./phone.js"'))
             if path == "/phone.js":
                 self.assertIn("window.deskSyncLabel", body)
             if path == "/bridge.js":

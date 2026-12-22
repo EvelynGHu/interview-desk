@@ -1,16 +1,22 @@
 'use strict';
 let bioMode='research';
 const sectionNames={research:'公开资料',channel:'联系渠道',interview:'我的采访'};
-const NO_CAT='\nuncategorized', CREATE_CAT='\nnew';
+const NO_CAT='\nuncategorized', CREATE_CAT='\nnew', PROGRESS='\nprogress:';
+// Newlines are disallowed in user category names. The menu can include an
+// automatic "已接触" and a user category of the same name without conflating them.
+const progressKey=name=>name?.startsWith(PROGRESS)?name.slice(PROGRESS.length):'';
+const editableCategory=name=>!!name&&name!==NO_CAT&&!progressKey(name);
 const getCats=()=>data.categories||[...new Set(data.people.map(p=>p.drafts.cat).filter(Boolean))];
 function categoryLabel(name){
   if(!name)return '全部分类';
+  const key=progressKey(name);
+  if(key)return (key==='starred'?'星标':groups[key])+' · '+window.deskRoster.filter(data.people,key).length;
   return (name===NO_CAT?'未分类':name)+' · '+data.people.filter(p=>(p.drafts.cat||NO_CAT)===name).length;
 }
 function facets(){
   if(!data.project){category='';return}
-  if(category!==NO_CAT&&!getCats().includes(category))category='';
-  const text=esc(categoryLabel(category)),scope=category===NO_CAT?'未分类':category;
+  if(editableCategory(category)&&!getCats().includes(category))category='';
+  const text=esc(categoryLabel(category)),scope=groups[progressKey(category)]||(category===NO_CAT?'未分类':category);
   $('#search').placeholder=scope?'在「'+scope+'」中搜索':'搜人名、团队或渠道';
   $('#facets').innerHTML=`<button id="filter" type="button" data-do="categories" class="${scope?'filtered':''}"
     title="按分类筛选 · ${text}" aria-haspopup="dialog" aria-expanded="false" aria-label="按分类筛选，${text}">${ic('chevrons',15)}</button>`;
@@ -19,7 +25,10 @@ function facets(){
 // Use the existing modal for focus confinement and to pause background refresh
 // while editing, but position the list beside the filter, like a native picker.
 function openCategoryList(){
-  const categories=['',...getCats(),NO_CAT];
+  const quick=['contacted','starred','booked','wait','todo','ref']
+    .filter(key=>key===progressKey(category)||window.deskRoster.filter(data.people,key).length)
+    .map(key=>PROGRESS+key);
+  const categories=['',...quick,...getCats(),NO_CAT];
   let press,choice,editing=null,saving=false;
   const stopPress=()=>clearTimeout(press);
   const cancelTimers=()=>{stopPress();clearTimeout(choice)};
@@ -34,13 +43,16 @@ function openCategoryList(){
     editing=null;
     modal.dataset.change='0';signal();
     $('#error').textContent='';
-    items.innerHTML=categories.map((name,i)=>{
-      const custom=!!name&&name!==NO_CAT,active=name===category;
+    const entries=categories.map((name,i)=>{
+      const custom=editableCategory(name),active=name===category;
+      if(progressKey(name))return `<button type="button" data-pick="${i}" aria-pressed="${active}">${esc(categoryLabel(name))}</button>`;
       return `<div class="cat-item"><button type="button" data-pick="${i}" aria-pressed="${active}"
         ${custom?'aria-keyshortcuts="F2" title="'+esc(name)+' · 双击或长按改名"':''}>
         ${active?ic('check',15):'<i></i>'}<span>${esc(categoryLabel(name))}</span></button>
         ${custom?`<button type="button" data-remove="${i}" aria-label="删除分类「${esc(name)}」" title="删除分类">${ic('close',14)}</button>`:''}</div>`;
-    }).join('');
+    });
+    const shortcuts=quick.length?`<div class="cat-progress" role="group" aria-label="按进度和星标筛选">${entries.slice(1,1+quick.length).join('')}</div>`:'';
+    items.innerHTML=entries[0]+shortcuts+entries.slice(1+quick.length).join('');
     add.innerHTML=`<button type="button" data-create>${ic('plus',15)}新增分类</button>`;
   }
   function position(){
@@ -53,7 +65,7 @@ function openCategoryList(){
   function edit(index){
     if(editing!==null||saving)return;
     const old=categories[index];
-    if(index!==-1&&(!old||old===NO_CAT))return;
+    if(index!==-1&&!editableCategory(old))return;
     cancelTimers();
     editing=index;
     const row=index===-1?add:buttons()[index].parentNode;
@@ -117,7 +129,7 @@ function openCategoryList(){
     if(btn.hasAttribute('data-remove'))return change('delete',categories[+btn.dataset.remove],'');
     const i=+btn.dataset.pick;
     if(e.detail>=2)return edit(i);
-    if(!e.detail||i===0||i===categories.length-1)return selectItem(i);
+    if(!e.detail||!editableCategory(categories[i]))return selectItem(i);
     choice=setTimeout(()=>selectItem(i),350);
   };
   form.ondblclick=e=>{
