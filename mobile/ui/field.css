@@ -7,10 +7,11 @@ body:has(#field-session[open]){overflow:hidden}
 }
 #field-session::backdrop{background:var(--side)}
 #field-session[open]{display:flex;flex-direction:column}
-#field-session>img{position:absolute;inset:-4%;width:108%;height:108%;object-fit:cover;z-index:-1;pointer-events:none}
+#field-session>img{position:absolute;inset:-4%;width:108%;height:108%;object-fit:cover;z-index:-2;pointer-events:none}
 #field-session :is(header,footer,.field-index,.field-marks,.field-add){display:flex;align-items:center;flex:none}
-#field-session :is(header,footer){background:var(--paper);padding-inline:var(--edge)}
-#field-session header{min-height:54px;border-bottom:1px solid var(--line)}
+#field-session::before{z-index:-1}
+#field-session :is(header,footer){padding-inline:var(--edge)}
+#field-session header{min-height:48px}
 #field-session header h2{font-size:17px;text-align:center;flex:1}
 #field-session header button{min-width:44px;color:var(--pine)}
 #field-session #field-exit{gap:1px;justify-content:flex-start;margin-left:-7px;width:88px}
@@ -25,12 +26,12 @@ body:has(#field-session[open]){overflow:hidden}
 #field-session .field-body{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:10px var(--edge) 18px}
 #field-session :is(#field-prompt,#field-extra){font-size:var(--question);font-weight:600;line-height:1.65;white-space:pre-wrap}
 :root[data-typography=serif] #field-session :is(#field-prompt,textarea){font-family:var(--serif)}
-#field-session textarea{resize:none;line-height:1.65;padding:14px;font-size:max(16px,calc(var(--question) - 4px));border-color:var(--line)}
-#field-session textarea:focus{border-color:var(--pine);box-shadow:0 0 0 2px var(--mint)}
-#field-session .field-marks{flex-wrap:wrap;gap:8px;margin:16px 0}
-#field-session .field-marks button{font-size:14px;border-radius:12px;gap:5px}
-#field-session .field-marks button[aria-pressed]{padding:0 12px;border:1px solid var(--line);background:var(--paper)}
-#field-session .field-marks button[aria-pressed=true]{border-color:var(--pine);background:var(--mint);color:var(--pine)}
+#field-session textarea{resize:none;line-height:1.65;padding:14px;font-size:max(16px,calc(var(--question) - 4px));border:0;border-radius:16px;background:var(--soft)}
+#field-session textarea:focus{background:var(--glass);box-shadow:0 0 0 1px var(--pine)}
+#field-session .field-marks{flex-wrap:wrap;gap:20px;margin:12px 0}
+#field-session .field-marks button{font-size:15px;gap:6px}
+#field-session .field-marks button[aria-pressed]{color:var(--muted)}
+#field-session .field-marks button[aria-pressed=true]{color:var(--pine);font-weight:600}
 #field-asked svg{border-radius:50%;border:1px solid var(--muted);stroke:transparent}
 #field-asked[aria-pressed=true] svg{border-color:var(--pine);background:var(--pine);stroke:white;stroke-width:3}
 #field-follow[aria-pressed=true] svg{fill:currentColor}
@@ -39,7 +40,7 @@ body:has(#field-session[open]){overflow:hidden}
 #field-session .field-recovery{padding:8px var(--edge);max-height:40%;overflow:auto;background:var(--paper)}
 #field-session summary{font-size:14px;color:var(--pine);line-height:44px}
 #field-session .field-recovery textarea{font-size:16px}
-#field-session footer{justify-content:space-between;gap:8px;border-top:1px solid var(--line);padding-block:10px var(--bottom)}
+#field-session footer{justify-content:space-between;gap:8px;padding-block:10px var(--bottom)}
 #field-session footer .link{gap:2px}
 #field-prev{margin-left:-6px}
 #field-session.field-short header{min-height:44px}
@@ -49,7 +50,7 @@ body:has(#field-session[open]){overflow:hidden}
 @media(max-width:359px){
   #field-session :is(footer,.field-marks) button{font-size:14px}
   #field-session #field-save{padding-inline:9px}
-  #field-session .field-marks button[aria-pressed]{padding-inline:8px}
+  #field-session .field-marks{gap:12px}
 }
 @media(max-width:310px){
   #field-session footer button svg{display:none}

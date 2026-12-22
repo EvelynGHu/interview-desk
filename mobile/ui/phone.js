@@ -7,9 +7,12 @@
   }[c]));
   const icons = {
     more:'M5 12h.01M12 12h.01M19 12h.01',
+    options:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM7.8 12h.45m3.5 0h.5m3.5 0h.45',
+    mic:'M8.5 5.5a3.5 3.5 0 0 1 7 0V11a3.5 3.5 0 0 1-7 0ZM5 10.5V11a7 7 0 0 0 14 0v-.5M12 18v4m-3.5 0h7',
+    clock:'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM12 6v6l4 2.5',
+    contacts:'M2 6.5h.1M2 12h.1M2 17.5h.1M6 6.5h16M6 12h16M6 17.5h16',
     star:'M12 2.5 15 9l7 .8-5.2 4.9 1.4 7-6.2-3.5-6.2 3.5 1.4-7L2 9.8 9 9Z',
     aside:'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M8 12h8',
-    brand:'M5 3h13a2 2 0 0 1 2 2v15H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm2 0v17M11 9h5m-5 4h3M3 7h3M3 12h3M3 17h3',
     down:'m6 9 6 6 6-6',right:'m9 6 6 6-6 6',back:'m15 6-6 6 6 6',close:'M6 6l12 12M18 6 6 18',
     plus:'M5 12h14M12 5v14',check:'M4 12.5 9 18 20 6',edit:'M4 16 16 4a2.8 2.8 0 0 1 4 4L8 20l-5 1 1-5Zm10-10 4 4M3 21h18',
     refresh:'M3 11a9 9 0 0 1 15-6l2 2M20 3v5h-5M21 13a9 9 0 0 1-15 6l-2-2m0 4v-5h5',
@@ -32,6 +35,7 @@
     `<label>${title}<input name="${name}" maxlength="${maxlength}" placeholder="${esc(placeholder)}"${required?' required':''}></label>`;
   const note = placeholder => `<label>简短记录<textarea name="note" rows="3" maxlength="1200" placeholder="${placeholder}"></textarea></label>`;
   const groups = {contacted:'已接触',starred:'星标受访者',todo:'待推进',booked:'已约时间',wait:'等回复',ref:'同行线索',pool:'可采访',closed:'已结束',deferred:'暂不考虑'};
+  const primaryGroups=['','contacted','starred','wait'];
   const {section,buckets,filter:byGroup}=window.deskRoster;
   const tabs = {invite:'约访话术',outline:'访纲',research:'资料与采访'};
   const sub = {research:'公开资料',channel:'联系渠道',interview:'我的采访',private:'私人笔记'};
@@ -52,8 +56,8 @@
     if(visited.size>8)visited.delete(visited.keys().next().value);
   }
   function dock(active){
-    const item=(action,label,glyph)=>`<button type="button" data-do="${action}" ${action===active?'aria-current="page"':''}>${icon(glyph,20)}${label}</button>`;
-    return `<nav class="dock main-dock" aria-label="主导航">${item('roster','名单','brand')}${item('library','资料库','folder')}${item('sticky','随手记','sticky')}</nav>`;
+    const item=(action,label,glyph)=>`<button type="button" data-do="${action}" ${action===active?'aria-current="page"':''}>${icon(glyph,23)}<span>${label}</span></button>`;
+    return `<nav class="dock main-dock" aria-label="主导航">${item('roster','名单','contacts')}${item('library','资料库','folder')}${item('sticky','随手记','sticky')}</nav>`;
   }
   const closeEditor=()=>!libraryEditor||libraryEditor.close();
   const folded = new Set(['closed','ref','deferred']);
@@ -158,7 +162,7 @@
     busy=true;
     const busyOn=sheet.open ? sheet : app;
     busyOn.setAttribute('aria-busy','true');
-    const spinner=$('[data-do=refresh] svg');
+    const spinner=$('[data-do=options] svg')||$('[data-do=refresh] svg');
     if(spinner) spinner.classList.add('busy');
     const controls=sheet.open ? [...sheet.querySelectorAll('button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled)')] : [];
     for (const el of controls) el.disabled=true;
@@ -178,11 +182,25 @@
       ${button('refresh','刷新','refresh','icon')}
       <button type="button" class="icon roster-more" data-more="${esc(focusId)}" aria-label="更多操作">${icon('more')}</button>
     </div></header>`;
-    const start=detail
-      ? `${button('back',library&&focusId?'资料库':'名单','back','link back')}<div class="grow top-project truncate">${esc(title())}</div>`
-      : `<div class="brand grow">${icon('brand',32)}采访台${state?'<span class="sync-label">'+esc(window.deskSyncLabel||'加密同步')+'</span>':''}</div>${state?.project ? button('brief','选题卡','story') : ''}`;
-    return `<header class="top"><div class="topbar">${start}${window.deskLook?.mount()||''}${button('refresh','刷新','refresh','icon')}${!detail?button('exit','退出','exit','icon'):''}</div></header>`;
+    if(detail)return `<header class="top"><div class="topbar">
+      ${button('back','名单','back','link back')}<div class="grow top-project truncate">${esc(title())}</div>
+      ${window.deskLook?.mount()||''}${button('refresh','刷新','refresh','icon')}
+    </div></header>`;
+    return `<header class="top"><div class="topbar">
+      <div class="brand grow">${icon('mic',21)}采访台</div>
+      ${state?.project?button('brief','选题卡')+button('add','添加联系人','plus','icon add-contact'):''}
+      ${button('options','更多选项','options','icon')}
+    </div></header>`;
   }
+  function showOptions(){
+    openSheet('采访台',`<div class="roster-menu preferences">
+      ${button('refresh','刷新','refresh','')}
+      ${window.deskLook?.mount()||''}
+      ${button('exit','退出此设备','exit','')}
+    </div><p class="hint">${esc(window.deskSyncLabel||'加密同步')}</p>`);
+  }
+  // Only add a blurred navigation surface once content moves underneath it.
+  window.addEventListener('scroll',()=>app.classList.toggle('scrolled',window.scrollY>6),{passive:true});
   function choose(id,page='') {
     focusId=id;
     const p=current();
@@ -201,20 +219,20 @@
     if(!same) window.scrollTo(0,0);
   }
   function render() {
+    app.classList.toggle('scrolled',window.scrollY>6);
     if(current()) return detail();
     if(library) return renderLibrary();
     const cats=categoryNames();
     if(category!==null&&!cats.includes(category))category='';
     const scope=category===null?'未分类':category;
-    app.innerHTML=top()+`<main>
-      <button type="button" data-do="projects" class="topic" aria-label="切换选题"><span>${esc(title())}</span>${icon('down',21)}</button>
+    app.innerHTML=top()+`<main class="people">
+      <button type="button" data-do="projects" class="topic" aria-label="切换选题"><span>${esc(title())}</span>${icon('down',17)}</button>
       ${!state.project ? '<div class="empty"><h2>还没有选题</h2><p>请先在电脑上新建选题并同步。</p></div>' : `
       <div class="filters roster-tools">
         <div class="search">${icon('search',19)}
           <input type="search" id="search" autocomplete="off" placeholder="${scope?'在「'+esc(scope)+'」中搜索':'搜姓名、机构或渠道'}" aria-label="搜索采访名单" value="${esc(search)}">
           <button type="button" id="category" class="${scope?'filtered':''}" data-do="categories" aria-label="按分类筛选，${esc(scope||'全部分类')}" aria-haspopup="dialog" aria-controls="sheet">${icon('chevrons',17)}</button>
         </div>
-        ${button('add','添加联系人','plus','icon add-contact')}
       </div>
       <div id="recent"></div><nav class="chips" aria-label="按进度筛选"></nav><div id="list" aria-label="采访名单"></div>`}
       </main>${state.project?dock('roster'):""}`;
@@ -222,18 +240,37 @@
     $('#search').oninput=e=>{search=e.target.value;list()};
     list();
   }
-  function list() {
+  function moreGroups(){
+    const shown=matchingPeople();
+    openSheet('按进度筛选',Object.entries(groups).map(([key,label])=>{
+      if(primaryGroups.includes(key))return '';
+      const n=byGroup(shown,key).length;
+      if(!n&&key!==filter)return '';
+      return `<button type="button" class="entry" data-group="${key}" aria-pressed="${key===filter}">
+        <span>${label}<span class="count">${n}</span></span>${key===filter?icon('check'):''}
+      </button>`;
+    }).join(''));
+  }
+  function matchingPeople() {
     const q=search.trim().toLowerCase();
-    const shown=state.people.filter(p=>(category===null?!p.drafts.cat:!category||p.drafts.cat===category)&&[p.name,p.role,p.via,p.drafts.cat,p.drafts.channel,p.drafts.aliases].join(' ').toLowerCase().includes(q));
-    const chips=$('.chips'),x=chips.scrollLeft;
+    return state.people.filter(p=>(category===null?!p.drafts.cat:!category||p.drafts.cat===category)&&
+      [p.name,p.role,p.via,p.drafts.cat,p.drafts.channel,p.drafts.aliases].join(' ').toLowerCase().includes(q));
+  }
+  function list() {
+    const shown=matchingPeople(),chips=$('.chips');
     const rowsByGroup=buckets(shown);
     const counts=Object.entries(groups).map(([group,label])=>[group,label,group==='contacted'?rowsByGroup.contacted:byGroup(shown,group)]);
-    const filtered=filter||q||category!=='';
+    const filtered=filter||search.trim()||category!=='';
     const recent=filtered?[]:[...visited.keys()].reverse().map(id=>shown.find(p=>p.id===id)).filter(p=>p&&!p.stop&&section(p)!=='deferred');
-    $('#recent').innerHTML=recent.length?`<span>最近</span>${recent.map(p=>`<button type="button" data-person="${esc(p.id)}"><span class="truncate">${esc(p.name)}</span></button>`).join('')}`:'';
-    chips.innerHTML=[['','全部',shown],...counts].filter(([key,,rows])=>!key||key===filter||rows.length).map(([key,label,rows])=>
-      `<button type="button" data-group="${key}" aria-pressed="${key===filter}">${key==='starred'?'星标':label}${!key||filter===key?'<span>'+rows.length+'</span>':''}</button>`).join('');
-    chips.scrollLeft=x;
+    $('#recent').innerHTML=recent.length?`
+      <span class="recent-label">${icon('clock',15)}最近</span>
+      <div class="recent-names">${recent.map(p=>`<button type="button" data-person="${esc(p.id)}"><span class="truncate">${esc(p.name)}</span></button>`).join('')}</div>`:'';
+    const secondary=!primaryGroups.includes(filter);
+    const more=secondary||counts.some(([key,,rows])=>!primaryGroups.includes(key)&&rows.length);
+    const choices=[['','全部',shown],...counts.filter(([key])=>primaryGroups.includes(key))];
+    chips.innerHTML=choices.map(([key,label,rows])=>
+      `<button type="button" data-group="${key}" aria-pressed="${key===filter}" aria-label="${label}，${rows.length} 人">${key==='starred'?'星标':label}${!key?'<span>'+rows.length+'</span>':''}</button>`).join('')+
+      (more?`<button type="button" data-do="more-groups" aria-haspopup="dialog" aria-pressed="${secondary}">${secondary?groups[filter]:'更多'}${icon('down',13)}</button>`:'');
     $('#list').innerHTML=counts.map(([key,label,all])=>{
       const rows=filter?all:rowsByGroup[key];
       if(!rows.length || filter && filter!==key)return '';
@@ -383,11 +420,10 @@
     </div>`);
   }
   function updateList(latest) {
-    const top=window.scrollY,x=$('.chips')?.scrollLeft;
+    const top=window.scrollY;
     dismiss(true);
     state=latest;
     render();
-    if($('.chips'))$('.chips').scrollLeft=x||0;
     window.scrollTo(0,top);
   }
   async function setRoster(mark,id) {
@@ -876,6 +912,7 @@
   }
   async function act(el) {
     const d=el.dataset;
+    if(el.closest('.preferences'))dismiss(true);
     if(libraryEditor&&d.do!=='appearance'){
       if(!closeEditor()||d.do==='back')return;
     }
@@ -892,8 +929,8 @@
     if(d.project!==undefined){await reload(state.projects[Number(d.project)]);dismiss(true);return;}
     if(d.tab){tab=d.tab;showTab();return;}
     if(d.group!==undefined){
-      filter=d.group;list();
-      $('.chips [aria-pressed=true]')?.scrollIntoView({block:'nearest',inline:'nearest'});return;
+      if(sheet.open)dismiss(true);
+      filter=d.group;list();return;
     }
     if(d.fold){if(folded.has(d.fold)) folded.delete(d.fold);else folded.add(d.fold);list();return;}
     const p=current();
@@ -905,6 +942,8 @@
       case 'library':if(library)window.scrollTo(0,0);else openLibrary();break;
       case 'library-clear':library.query='';library.type='all';renderLibrary();break;
       case 'dismiss':dismiss();break;
+      case 'options':showOptions();break;
+      case 'more-groups':moreGroups();break;
       case 'projects':switcher();break;
       case 'brief':brief();break;
       case 'refresh':await reload();notify(window.deskSyncLabel==='我的网盘'?'已重新读取当前副本，查看新版请重新选择主文件':'已刷新');break;
@@ -963,6 +1002,7 @@
   };
   (async()=>{
     await window.deskReady;
+    window.deskLook?.mount();
     app.innerHTML=top()+'<main><div class="empty" role="status">正在读取采访名单…</div></main>';
     try { await reload(); }
     catch (e) {

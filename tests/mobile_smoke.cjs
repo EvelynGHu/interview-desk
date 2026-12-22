@@ -81,6 +81,7 @@ async function run(){
     await tap('[data-more="demo02"]');
     await action('deferred');
     assert.equal(await el('.contacted .person').count(),4);
+    await action('more-groups');
     await tap('[data-group="deferred"]');
     await tap('[data-more="demo02"]');
     await action('deferred');
@@ -127,6 +128,82 @@ async function run(){
     await view('compact-outline');
     await action('field');
     await view('compact-field');
+
+    // Recreate a busy wallpaper without loading any images or personal contacts.
+    await p.evaluate(()=>{
+      const canvas=document.createElement('canvas');
+      canvas.width=430;canvas.height=932;
+      const c=canvas.getContext('2d');
+      const gradient=c.createLinearGradient(0,0,430,235);
+      for(const [at,color] of [[0,'#191628'],[.25,'#ea90ce'],[.42,'#452447'],[.68,'#868ada'],[1,'#141329']])
+        gradient.addColorStop(at,color);
+      c.fillStyle=gradient;c.fillRect(0,0,430,932);
+      localStorage.setItem('interview-desk.look.v1:'+location.pathname,JSON.stringify({
+        theme:'plum',font:'default',shade:55,blur:2,image:canvas.toDataURL('image/jpeg')
+      }));
+    });
+    await p.reload();
+    await el('html[data-theme=plum][data-wallpaper] #desk-wall img').evaluate(img=>img.decode());
+    await p.evaluate(()=>{
+      const project=snapshot.projects[0];
+      project.log.find(r=>r.item.id==='demo06'&&r.item.name).item.name='社区调解与公益法律服务志愿者（模拟采访超长昵称）';
+      project.docs.demo04.roster='starred';
+    });
+    await action('options');
+    assert(await el('#sheet [data-do="appearance"]').isVisible());
+    assert(await el('#sheet [data-do="exit"]').isVisible());
+    await action('refresh');
+    await tap('#list [data-person="demo01"]');
+    await action('back');
+    await tap('#list [data-person="demo06"]');
+    await action('back');
+    const recent=el('#recent [data-person="demo06"]');
+    await recent.waitFor();
+    await el('#notice').waitFor({state:'hidden'});
+    for(const [width,height] of [[320,568],[390,844],[430,932]]){
+      await p.setViewportSize({width,height});
+      await p.evaluate(()=>scrollTo(0,0));
+      assert(await recent.evaluate(b=>b.scrollWidth<=b.clientWidth+1&&b.getBoundingClientRect().right<=innerWidth+1),
+        'Long recent name overflows at '+width);
+      await view('plum-'+width);
+    }
+    await tap('[data-group="wait"]');
+    for(const menu of ['options','more-groups']){
+      await action(menu);
+      await tap('#sheet [data-do="dismiss"]');
+      assert.equal(await el('[data-group="wait"]').getAttribute('aria-pressed'),'true');
+    }
+    const only=el('#list .person');
+    assert.equal(await only.count(),1);
+    // Safari can leave :hover on a touched row. Exercise the pseudo-class in a
+    // touch viewport and check that it does not paint a solid rectangle.
+    await only.hover();
+    assert(await only.evaluate(async b=>{
+      await Promise.all(b.getAnimations().filter(a=>a instanceof CSSTransition).map(a=>a.finished));
+      const c=document.createElement('canvas').getContext('2d');
+      c.fillStyle=getComputedStyle(b).backgroundColor;c.fillRect(0,0,1,1);
+      return b.matches(':hover')&&c.getImageData(0,0,1,1).data[3]<255;
+    }),'Touch hover left an opaque row over the wallpaper');
+    await view('plum-single');
+    await action('options');
+    await action('appearance');
+    await tap('#look-cancel');
+    assert.equal(await el('[data-group="wait"]').getAttribute('aria-pressed'),'true');
+    await tap('[data-group=""]');
+    await action('more-groups');
+    await tap('#sheet [data-group="booked"]');
+    assert.equal(await el('#list .person').count(),1);
+    await tap('[data-group=""]');
+    await tap('#list [data-person="demo01"]');
+    await tap('[data-tab="outline"]');
+    await view('plum-outline');
+    await action('field');
+    await view('plum-field');
+    await tap('#field-exit');
+    await action('back');
+    await action('library');
+    await tap('[data-source="ai"]');
+    await view('plum-library');
     assert.deepEqual(errors,[]);
     console.log('PASS offline phone roster, copy confirmation, progress, interview, private notes and library');
   } finally {await browser.close()}
