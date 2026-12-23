@@ -508,3 +508,25 @@ dialog.category-menu::backdrop{background:transparent}
 #lib-tree .lib-add:is(:hover,:focus-within){background:var(--mint);color:var(--pine)}
 #lib-tree .lib-add:focus-within{outline:1px solid var(--pine)}
 #lib-tree .lib-add-level{position:absolute;inset:0;opacity:0;padding:0;cursor:pointer;width:100%;height:100%}
+
+/* Keep the original line breaks and document metrics. Only the paper
+   behind a turn changes tone, including all of its wrapped lines. */
+#lib-pages .lib-body:has(.speaker-turn){
+  /* Keep the 30px Mac line grid at fractional display scales too. */
+  isolation:isolate;container-type:inline-size;line-height:1.875
+}
+#lib-pages .speaker-turn{position:relative}
+#lib-pages .speaker-turn::before{
+  content:"";position:absolute;pointer-events:none;z-index:-1;
+  inset-block:-6px;left:-8px;width:calc(100cqw + 16px);
+  /* Each side paints half the same transition. With no neighbour, fade to paper. */
+  --wash:46% 49% / 5%;
+  --tone:hsl(var(--voice-hue) var(--wash));
+  --above:hsl(var(--above-hue) var(--wash)) -12px;
+  --below:hsl(var(--below-hue) var(--wash)) calc(100% + 12px);
+  background:linear-gradient(to bottom,
+    var(--above,transparent 0%),var(--tone) 12px,
+    var(--tone) calc(100% - 12px),var(--below,transparent 100%))
+}
+#lib-pages .speaker-label{font-weight:500}
+#lib-pages .speaker-time{font-size:.9em;color:var(--muted);font-variant-numeric:tabular-nums}

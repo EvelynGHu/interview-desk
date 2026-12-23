@@ -378,8 +378,8 @@ function view(){
   if(tab==='chat'&&window.mountConversation){context();$('#work').scrollTop=0;return}
   draft();context();$('#work').scrollTop=0;
 }
-function bodyText(row,body,runs,q='',comments=row.comments||[]){
-  const styled=(value,pos)=>window.deskFormat.render(value,runs,pos,q,comments);
+function bodyText(row,body,runs,q='',comments=row.comments||[],offset=0){
+  const styled=(value,pos)=>window.deskFormat.render(value,runs,offset+pos,q,comments);
   if(!body.includes('https://')||['invite','outline'].includes(row.tab))return styled(body,0);
   // Keep URLs literal in the document so selection offsets are lossless.
   let start=0,html='';
@@ -393,6 +393,80 @@ function bodyText(row,body,runs,q='',comments=row.comments||[]){
     }catch{}
   }
   return html+styled(body.slice(start),start);
+}
+// Recognise transcript labels, never infer speakers from the words in a turn.
+// Every offset below refers to the original UTF-16 text, including line breaks.
+const turnStamp=/^(?:\[(?:\d{1,2}:)?\d{1,3}:[0-5]\d(?:[.,]\d{1,3})?\]|【(?:\d{1,2}:)?\d{1,3}:[0-5]\d】|(?:\d{1,2}:)?\d{1,3}:[0-5]\d(?=\s|$))/;
+const numberedVoice=/^(?:说话人|发言人|讲话人|speaker)\s*[_-]?\s*(?:\d{1,5}|[a-z甲乙丙丁一二三四五六七八九十])$/i;
+const roleVoice=/^(?:采访者|采访人|采访方|提问者|记者|主持人|受访者|受访人|被采访者|嘉宾|问|答|Q|A|Interviewer|Interviewee|Host|Guest)(?:\s*\d{1,3})?$/i;
+const voiceKey=s=>s.normalize('NFKC').replace(/\s+/g,'').toLowerCase();
+function voiceHeader(line,person){
+  const lead=line.length-line.trimStart().length;
+  const text=line.slice(lead);
+  const stamp=text.match(turnStamp)?.[0]||'';
+  const rest=text.slice(stamp.length).trimStart();
+  const header=rest.match(/^([^：:\n]{1,32}?)[：:]/);
+  const timed=!stamp&&rest.match(/^((?:说话人|发言人|讲话人|speaker)\s*[_-]?\s*[a-z0-9甲乙丙丁一二三四五六七八九十]{1,5})\s+(\[?(?:\d{1,2}:)?\d{1,3}:[0-5]\d\]?)(?:[：:]|(?=\s|$))/i);
+  const prefix=timed||header;
+  if(!prefix)return;
+  const label=prefix[1].trim(),key=voiceKey(label);
+  if(!key||/^(?:说话人未区分|未区分|未知|未知说话人|unknown|备注|笔记|要点|提纲|关键词|时间|地点|待核实|问题|小结|注)$/i.test(key))return;
+  if(!numberedVoice.test(label)&&!roleVoice.test(label)&&key!==person){
+    if(!stamp||!/^\p{L}[\p{L}\p{M} .·'’\-]{0,23}$/u.test(label))return;
+  }
+  const end=line.length-rest.length+prefix[0].length;
+  return {key,stampEnd:stamp?lead+stamp.length:0,end,alone:!line.slice(end).trim()};
+}
+function libraryBody(row,body,runs,q='',comments=row.comments||[]){
+  if(row.tab!=='interview')return bodyText(row,body,runs,q,comments);
+  const person=voiceKey(row.name||''),lines=body.split('\n'),voices=new Map();
+  const headers=lines.map(line=>voiceHeader(line,person));
+  if(!headers.some(Boolean))return bodyText(row,body,runs,q,comments);
+  const turns=[];
+  let offset=0;
+  for(let i=0;i<lines.length;i++){
+    const start=offset,header=headers[i];
+    offset+=lines[i].length+1;
+    if(!header)continue;
+    // TXT exports may put the label and time on the preceding line.
+    if(header.alone){
+      const next=lines[i+1];
+      if(!next?.trim()||headers[i+1]||/^\s*(?:【|#|•|关键词[：:]|笔记[：:]|备注[：:])/.test(next))continue;
+      offset+=next.length+1;i++;
+    }
+    const {key,stampEnd,end}=header;
+    if(!voices.has(key))voices.set(key,voices.size);
+    const id=voices.get(key);
+    const hue=[262,165,34,210,340,82][id]??Math.round(id*137.508%360);
+    turns.push({start,stop:offset-1,stampEnd,end,id,hue});
+  }
+  const parts=[];
+  let plain=0;
+  const paint=(start,end)=>bodyText(row,body.slice(start,end),runs,q,comments,start);
+  for(const [i,turn] of turns.entries()){
+    const {start,stop,stampEnd,end,id,hue}=turn;
+    const prev=turns[i-1],next=turns[i+1];
+    // Blend only across a single line break. Notes and blank lines stay clear.
+    let style='--voice-hue:'+hue;
+    if(prev&&prev.stop+1===start)style+=';--above-hue:'+prev.hue;
+    if(next&&stop+1===next.start)style+=';--below-hue:'+next.hue;
+    if(plain<start)parts.push(paint(plain,start));
+    parts.push('<span class="speaker-turn" data-speaker="'+id+'" style="'+style+'">');
+    // Keep a search hit spanning the label and speech in one <mark>.
+    const crosses=at=>q.length>1&&body.slice(Math.max(start,at-q.length+1),
+      Math.min(stop,at+q.length-1)).toLowerCase().includes(q);
+    if((stampEnd&&crosses(start+stampEnd))||crosses(start+end)){
+      parts.push('<span>',paint(start,stop),'</span>');
+    }else{
+      if(stampEnd)parts.push('<span class="speaker-time">'+paint(start,start+stampEnd)+'</span>');
+      parts.push('<span class="speaker-label">'+paint(start+stampEnd,start+end)+'</span>',
+        paint(start+end,stop));
+    }
+    parts.push('</span>');
+    plain=stop;
+  }
+  if(plain<body.length)parts.push(paint(plain,body.length));
+  return parts.join('');
 }
 function unmountDraft(){
   draftEditor?.dispose();draftEditor=null;
@@ -872,7 +946,7 @@ const library=(()=>{
         <span>${row.source==='unknown'?'<em title="历史记录没有来源标记">来源待确认</em>':''}${ic(symbols[tab],14)}${types[tab]}</span>
         <button type="button" class="lib-google" data-do="lib-docs" data-row="${i}" title="在 Google Docs 中打开" aria-label="打开${esc(name)}的${types[tab]} · Google Docs">${ic('doc',15)}</button>
       </div>
-      <p class="lib-body" contenteditable="plaintext-only" role="textbox" aria-multiline="true" aria-label="${esc(name)}的${types[tab]}正文" spellcheck="false" autocorrect="off">${bodyText(row,body,row.runs,q)}</p>
+      <p class="lib-body" contenteditable="plaintext-only" role="textbox" aria-multiline="true" aria-label="${esc(name)}的${types[tab]}正文" spellcheck="false" autocorrect="off">${libraryBody(row,body,row.runs,q)}</p>
     </article>`;
   }
   // Every leaf points to its original projected row; never merge text from two sources.
@@ -1077,7 +1151,7 @@ const library=(()=>{
     unmount();
     $('#lib-pages').innerHTML=html;
     $('#lib-pages').scrollTop=0;
-    editor=window.deskPaper.mount({root:panel(),entries,paint:(row,body,runs,comments)=>bodyText(row,body,runs,q,comments),save:saveRow,onEdit:clearLocator});
+    editor=window.deskPaper.mount({root:panel(),entries,paint:(row,body,runs,comments)=>libraryBody(row,body,runs,q,comments),save:saveRow,onEdit:clearLocator});
     indexHits(true);
   }
   async function saveRow(row,{body,runs,comments}){
