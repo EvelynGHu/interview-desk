@@ -89,7 +89,7 @@ def _docs(base, local, remote, prefer):
         keys = b.keys() | l.keys() | r.keys()
         # Formatting offsets refer to one particular text and source layout.
         # Include the base so removing the last annotation also stays atomic.
-        for tab in ("interview", "research", "channel", "private"):
+        for tab in ("interview", "research", "channel", "private", "invite", "outline"):
             if "formats_" + tab not in keys:
                 continue
             group = (tab, "origins_" + tab, "formats_" + tab)

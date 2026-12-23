@@ -1,12 +1,14 @@
 /* Native editing and plain text storage. All offsets count UTF-16 code units. */
 (() => {
   'use strict';
-  const bits={bold:1,italic:2,highlight:4};
+  const bits={bold:1,italic:2,highlight:4,underline:64};
+  const headings={paragraph:0,h1:128,h2:256,h3:384};
   const colors=['','red','blue','green','purple'];
   const names=['默认文字颜色','红色','蓝色','绿色','紫色'];
   const escape=s=>s.replace(/[&<>"'\r]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;','\r':'&#13;'}[c]));
   const classes=mask=>[mask&1?'fmt-bold':'',mask&2?'fmt-italic':'',mask&4?'fmt-highlight':'',
-    mask>>3?'fmt-'+colors[mask>>3]:''].filter(Boolean).join(' ');
+    mask&56?'fmt-'+colors[(mask>>3)&7]:'',mask&64?'fmt-underline':'',
+    mask&384?'fmt-h'+(mask>>7):''].filter(Boolean).join(' ');
 
   function add(out,start,end,mask) {
     if(!mask||start>=end)return;
@@ -19,7 +21,7 @@
     if(!Array.isArray(runs)||!runs.length)return [];
     const out=[];
     const visible=runs.filter(r=>Array.isArray(r)&&r.length===3&&r.every(Number.isSafeInteger)&&
-      r[2]>0&&r[2]<=39&&r[1]>r[0]&&r[1]>offset&&r[0]<offset+text.length);
+      r[2]>0&&r[2]<=511&&((r[2]>>3)&7)<=4&&r[1]>r[0]&&r[1]>offset&&r[0]<offset+text.length);
     for(const [a,b,mask] of visible.sort((x,y)=>x[0]-y[0])){
       const start=Math.max(a-offset,out.at(-1)?.[1]||0),end=Math.min(b-offset,text.length);
       add(out,start,end,mask);
@@ -36,16 +38,28 @@
   }
   // A matching phrase can cross multiple spans. Keep one <mark> per match
   // and escape every bit of user text, including literal markup and URLs.
-  function render(text,runs,offset=0,q='') {
+  function render(text,runs,offset=0,q='',comments=[]) {
     const pattern=q?new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'),'giu'):null;
-    let match=pattern?.exec(text),html='';
+    let match=pattern?.exec(text),html='',index=0;
     for(const [a,b,mask] of pieces(text.length,normalize(text,runs,offset))){
       let i=a;
       while(i<b){
         if(match&&match.index===i)html+='<mark>';
-        const stop=match?Math.min(b,match.index+(i<match.index?0:match[0].length)):b;
+        let stop=match?Math.min(b,match.index+(i<match.index?0:match[0].length)):b;
+        // Split the mark at either boundary, keeping the original comment index
+        // even when this render covers a URL or a search hit within the range.
+        while(index<comments.length){
+          const c=comments[index];
+          if(Array.isArray(c)&&Number.isSafeInteger(c[0])&&Number.isSafeInteger(c[1])&&
+             c[0]>=0&&c[1]>c[0]&&c[1]>offset+i)break;
+          index++;
+        }
+        const note=comments[index],inside=note&&note[0]<=i+offset;
+        if(note)stop=Math.min(stop,note[inside?1:0]-offset);
         const part=escape(text.slice(i,stop));
+        if(inside)html+='<span class="fmt-comment" data-comment="'+index+'">';
         html+=mask?'<span class="'+classes(mask)+'">'+part+'</span>':part;
+        if(inside)html+='</span>';
         i=stop;
         if(match&&i===match.index+match[0].length){html+='</mark>';match=pattern.exec(text)}
       }
@@ -68,6 +82,20 @@
       if(b>end)add(out,Math.max(a,end)+shift,b+shift,mask);
     }
     return out;
+  }
+  function styleRuns(body,runs,selected,fmt,color){
+    const [left,right]=selected,all=[...pieces(body.length,runs)],flag=bits[fmt];
+    const remove=flag&&all.every(([a,b,mask])=>a>=right||b<=left||mask&flag);
+    const next=[];
+    for(const [a,b,mask] of all){
+      if(a>=right||b<=left){add(next,a,b,mask);continue}
+      const value=fmt==='clear'?0:color!==undefined?(mask&~56)|(Number(color)<<3):
+        Object.hasOwn(headings,fmt)?(mask&~384)|headings[fmt]:remove?mask&~flag:mask|flag;
+      add(next,a,left,mask);
+      add(next,Math.max(a,left),Math.min(b,right),value);
+      add(next,right,b,mask);
+    }
+    return next;
   }
   function open({body,name,label,runs:initial,onSave,host,onClose}) {
     if(document.getElementById('format-editor'))return;
@@ -110,7 +138,7 @@
       for(const button of buttons){
         const {fmt,fmtColor}=button.dataset;
         if(fmt in bits||fmtColor!==undefined){
-          const matches=all.filter(([, ,mask])=>fmtColor!==undefined?(mask>>3)===Number(fmtColor):mask&bits[fmt]).length;
+          const matches=all.filter(([, ,mask])=>fmtColor!==undefined?((mask>>3)&7)===Number(fmtColor):mask&bits[fmt]).length;
           button.setAttribute('aria-pressed',!matches?'false':matches===all.length?'true':'mixed');
           button.disabled=saving||composing||!all.length;
         }else{
@@ -210,16 +238,7 @@
     }
     function change(fmt,color){
       if(selected[0]===selected[1])return;
-      const [left,right]=selected,all=[...pieces(body.length,runs)],flag=bits[fmt];
-      const remove=flag&&all.every(([a,b,mask])=>a>=right||b<=left||mask&flag);
-      const next=[];
-      for(const [a,b,mask] of all){
-        if(a>=right||b<=left){add(next,a,b,mask);continue}
-        const value=fmt==='clear'?0:color!==undefined?(mask&7)|(Number(color)<<3):remove?mask&~flag:mask|flag;
-        add(next,a,left,mask);
-        add(next,Math.max(a,left),Math.min(b,right),value);
-        add(next,right,b,mask);
-      }
+      const next=styleRuns(body,runs,selected,fmt,color);
       if(JSON.stringify(next)===JSON.stringify(runs))return;
       checkpoint();runs=next;
       changed();
@@ -308,5 +327,5 @@
     page.focus({preventScroll:true});
     return {dirty:()=>!closed&&(dirty||saving||composing),close:()=>close()};
   }
-  window.deskFormat=Object.freeze({open,render,dirty:()=>dirty});
+  window.deskFormat=Object.freeze({open,render,dirty:()=>dirty,normalize,pieces,styleRuns,editRuns});
 })();

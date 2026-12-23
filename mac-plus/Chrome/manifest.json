@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "采访台增强版 · 小红书约访",
+  "version": "1.2.1",
+  "description": "仅在小红书官网读取公开搜索结果和作者主页，检查已发邀约，或处理你在采访台确认的邀约。",
+  "minimum_chrome_version": "109",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEArJMJ6ynVyE4gtEcndguy/OIYO3P6ZGQqAbXb+X3dfxWNGoig5lmp+M0fm2LjDLqkJb1HnoKLEDikC7AHl7NHmGSyCQ8CF6Ek28QCfWYiI+tl1GqXIkNtaVSWQft23RGnrxXEBGKy5HXG+P64o3ew78tqNV/Sodso6bmTvTtgLSJ4a7WDh/WJReJvjF55jy30RFs/9tXx89gJtI+i8ARQhiP9Wy/JqEfCAHES0AJmU+UBbF9A8O/UpgMSifFjPmtcYEQazxkjZdqd3o72wRJAXAJ5ko1bgVuGROGbHK1eGS3Vax90GOEjyWsY2fLwApR3vG3ZfynnRSMMXBtL4Ug5ZQIDAQAB",
+  "permissions": [
+    "scripting",
+    "nativeMessaging",
+    "alarms"
+  ],
+  "host_permissions": [
+    "https://www.xiaohongshu.com/*"
+  ],
+  "background": {
+    "service_worker": "worker.js"
+  }
+}

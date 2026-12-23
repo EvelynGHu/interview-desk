@@ -1,0 +1,130 @@
+#right-pane {
+  display:flex;
+  flex-direction:column;
+  min-width:0;
+  min-height:0;
+  overflow:hidden;
+  border-left:1px solid var(--line);
+  background:#fbfbf7;
+}
+:root:not([data-wallpaper]):not([data-theme=pine]) #right-pane {background:var(--side)}
+:root[data-wallpaper] #right-pane {background:rgba(255,255,255,.28)}
+#right-pane #context {
+  flex:1;
+  min-height:0;
+  overflow:auto;
+  border-left:0;
+  background:transparent;
+}
+#sticky-host:empty {display:none}
+#sticky-host {
+  flex:none;
+  max-height:52%;
+  overflow:auto;
+  padding:clamp(18px,3.5vh,36px) clamp(16px,1.9vw,32px) 2px;
+}
+#sticky-host:not(:empty) + #context {padding-top:14px}
+.desk-sticky {
+  padding:12px 15px;
+  background:#fff5d6;
+  border:1px solid #efdfb4;
+  border-radius:12px;
+  color:#574223;
+  box-shadow:0 1px 2px #63461c0a;
+}
+.desk-sticky:focus-within {border-color:#c5963b}
+.desk-sticky [hidden] {display:none}
+.sticky-heading, .sticky-review > div {
+  display:flex;
+  align-items:center;
+  gap:6px;
+}
+.sticky-heading {
+  gap:2px;
+  margin:-3px -5px 0 0;
+  touch-action:none;
+  user-select:none;
+  -webkit-user-select:none;
+  cursor:grab;
+}
+.sticky-heading span {
+  margin-inline:auto 3px;
+  min-width:0;
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  font-size:11px;
+  color:#786442;
+}
+.attention .sticky-heading span {color:#96361d}
+.sticky-review button, .desk-sticky .sticky-retry {color:#764b15;font-size:12px;font-weight:600;text-decoration:underline;text-underline-offset:3px}
+.sticky-heading button {flex:none;min-height:26px;color:inherit;border-radius:6px}
+.sticky-heading .sticky-grip {cursor:grab;font-weight:630;gap:5px;touch-action:none}
+.sticky-heading .sticky-pin, .sticky-heading .sticky-fold {width:24px}
+.sticky-heading button:hover:not(:disabled) {background:#64430912;color:#71410a}
+.desk-sticky:not(.sticky-floating) .sticky-pin path:last-child,
+.sticky-floating .sticky-pin path:first-child,
+.desk-sticky:not(.sticky-folded) .sticky-fold path:last-child {display:none}
+.sticky-dragging .sticky-heading, .sticky-dragging .sticky-grip {cursor:grabbing}
+#library > aside > .desk-sticky {flex:none;margin-top:18px;padding:10px 11px}
+.desk-sticky.sticky-floating {
+  position:fixed;
+  z-index:25;
+  width:275px;
+  max-width:calc(100vw - 16px);
+  max-height:calc(100vh - 16px);
+  box-shadow:0 10px 28px #50360c26,0 2px 5px #50360c12;
+  overflow:auto;
+  overscroll-behavior:contain;
+}
+.desk-sticky.sticky-floating .sticky-heading {
+  position:sticky;
+  top:-12px;
+  padding-block:3px;
+  background:inherit;
+}
+.desk-sticky.sticky-floating textarea {height:clamp(100px,18vh,200px)}
+.desk-sticky.sticky-folded {
+  width:max-content;
+  max-width:100%;
+  padding:5px 11px;
+  border-radius:18px;
+}
+.sticky-folded .sticky-heading {margin-top:0}
+.sticky-folded .sticky-grip {margin-right:4px}
+.sticky-folded .sticky-heading span, .desk-sticky.sticky-folded textarea, .sticky-folded .sticky-review {display:none}
+.sticky-folded.attention .sticky-grip {color:#96361d}
+.sticky-dragging {user-select:none;-webkit-user-select:none}
+@media(pointer:coarse){
+  .sticky-heading button {min-height:34px}
+  .sticky-heading .sticky-pin, .sticky-heading .sticky-fold {width:32px}
+}
+.desk-sticky textarea {
+  display:block;
+  background:transparent;
+  border:0;
+  border-radius:0;
+  height:clamp(66px,10vh,112px);
+  margin:7px 0 0;
+  padding:0;
+  overflow:auto;
+  line-height:1.6;
+  caret-color:#774505;
+}
+.desk-sticky textarea::placeholder {font-size:13px;color:#846d46}
+:root[data-typography=serif] .desk-sticky textarea {font-family:var(--look-serif)}
+.sticky-review {border-top:1px solid #e0cc93;margin-top:8px;padding-top:8px;font-size:12px}
+.sticky-review p {
+  background:#fffaf0;
+  margin:4px 0 8px;
+  padding:6px;
+  border-radius:4px;
+  white-space:pre-wrap;
+  overflow-wrap:anywhere;
+  max-height:92px;
+  overflow:auto;
+  font-size:13px;
+}
+.sticky-review > div {justify-content:space-between}
+@media(max-width:1060px){.desk-sticky{padding:10px 12px}}
+@media(max-height:700px){#sticky-host{padding-top:16px}.desk-sticky textarea{height:46px}}

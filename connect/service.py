@@ -25,7 +25,8 @@ class Service:
                     from lan import LAN
                     self.lan = LAN(self.root, self.ui)
                 return self.lan.run(req)
-            if action in ("cloudStatus", "cloudSet", "cloudRead", "cloudMerge", "cloudCommit"):
+            if action in ("cloudStatus", "cloudSet", "cloudRead", "cloudMerge", "cloudCommit",
+                          "libraryStatus", "libraryPause", "libraryRead", "libraryPreview", "libraryCommit"):
                 if self.cloud is None:
                     from cloud import Cloud
                     digest = hashlib.sha256(os.fsencode(self.root)).hexdigest()[:20]

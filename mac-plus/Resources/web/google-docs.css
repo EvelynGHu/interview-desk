@@ -1,0 +1,80 @@
+#google-docs{
+  width:min(630px,92vw);padding:0;max-width:none;max-height:92vh;
+  border:1px solid var(--line);border-radius:18px;box-shadow:0 28px 90px #142f2f30;
+  background:var(--paper);color:var(--ink);overflow:hidden;scrollbar-gutter:auto
+}
+#google-docs[open]{display:flex;flex-direction:column}
+#google-docs.gd-open{width:min(1260px,95vw);height:90vh}
+#google-docs::backdrop{background:#1124254a;backdrop-filter:blur(3px)}
+#google-docs .gd-head,#google-docs .gd-row,#gd-tools,#gd-manage,#google-docs .gd-ribbon,#google-docs .gd-author{
+  display:flex;align-items:center;gap:10px
+}
+#google-docs .gd-head{flex:none;padding:16px 22px;border-bottom:1px solid var(--line)}
+#google-docs .gd-head>svg{color:var(--pine);stroke-width:1.6}
+#google-docs .gd-meta{min-width:0;flex:1}
+#google-docs .gd-meta small{color:var(--pine);font-size:11px;letter-spacing:.04em;font-weight:600}
+#google-docs h2{font-size:17px;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+#gd-state{color:var(--muted);font-size:12px}
+#gd-tools{gap:4px}
+#google-docs button{flex-shrink:0}
+#google-docs button:not(.gd-quote){white-space:nowrap}
+#gd-alert{flex:none;background:#fff0e6;color:#893d20;padding:11px 24px;font-size:13px;overflow-wrap:anywhere;max-height:20vh;overflow:auto}
+#gd-view{overflow:auto;min-height:0}
+#google-docs .gd-welcome{padding:clamp(24px,5vh,54px) clamp(24px,4vw,54px)}
+#google-docs .gd-eyebrow{font-size:12px;color:var(--pine);margin-bottom:5px;overflow-wrap:anywhere}
+#google-docs .gd-welcome h3{font:700 26px/1.55 var(--serif);letter-spacing:.02em}
+#google-docs .gd-welcome p{font-size:14px;color:var(--muted);line-height:1.85;margin:10px 0 22px}
+#google-docs .gd-welcome label{margin-bottom:7px;font-weight:600}
+#google-docs .gd-welcome small{display:block;margin-top:12px;line-height:1.7}
+#google-docs .gd-welcome details{margin:12px 0 14px}
+#google-docs .gd-welcome summary{cursor:pointer}
+#google-docs .gd-welcome pre{max-height:150px;background:var(--side);border-radius:9px;padding:13px 15px;white-space:pre-wrap;overflow-wrap:anywhere;overflow:auto;font:inherit;color:var(--ink)}
+#google-docs .gd-divider{display:flex;align-items:center;gap:12px;color:var(--muted);font-size:12px;margin:22px 0 16px}
+#google-docs .gd-divider:after,#google-docs .gd-divider:before{content:"";height:1px;background:var(--line);flex:1}
+#google-docs.gd-open #gd-view{flex:1;display:flex;flex-direction:column;overflow:hidden}
+#gd-manage,#google-docs .gd-ribbon{flex:none;padding:8px 24px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+#gd-manage{background:var(--mint);gap:5px}
+#gd-manage span{margin-right:auto;font-size:12px;color:var(--pine)}
+#gd-tab{width:auto;max-width:min(260px,48%);font-size:13px;padding:6px 10px}
+#gd-mode{margin-left:auto;overflow-wrap:anywhere}
+#google-docs .gd-desk{min-height:0;flex:1;display:grid;grid-template-columns:minmax(0,1fr) clamp(246px,26vw,336px);background:var(--side)}
+#google-docs .gd-page{position:relative;min-height:0;margin:clamp(14px,2vw,30px);border-radius:10px;background:var(--paper);box-shadow:0 3px 20px #163b3210,0 0 0 1px #163b3209;overflow:hidden}
+#google-docs .gd-page:focus-within{box-shadow:0 3px 20px #163b3210,0 0 0 1px var(--pine)}
+#google-docs .gd-page :is(textarea,pre){
+  position:absolute;inset:0;width:100%;height:100%;padding:clamp(22px,3.5vw,54px);margin:0;
+  white-space:pre-wrap;overflow-wrap:break-word;word-break:normal;tab-size:4;text-align:left;letter-spacing:0;
+  font:400 17px/1.96 var(--serif);border:0;outline:none;background:transparent;border-radius:0
+}
+#google-docs .gd-page textarea{resize:none;overflow:auto;color:var(--ink)}
+#google-docs .gd-page pre{overflow:hidden;color:transparent;user-select:none;pointer-events:none}
+#gd-marks mark{color:transparent;background:#f6ce596b;border-bottom:1px solid #cc952f}
+#gd-editor::selection{background:#7db7ff60}
+#google-docs .gd-aside{min-height:0;overflow:auto;background:var(--paper);border-left:1px solid var(--line);padding:0 18px 24px}
+#google-docs .gd-aside>.gd-row{position:sticky;top:0;background:var(--paper);padding:16px 0;justify-content:space-between;border-bottom:1px solid var(--line)}
+#google-docs .gd-aside h3{font-size:15px;white-space:nowrap}
+#gd-count{font-size:12px;font-weight:400;margin-left:4px}
+#gd-compose:not(:empty){border-bottom:1px solid var(--line);padding:16px 0}
+#gd-compose blockquote,#google-docs .gd-quote{margin:0 0 10px;border-left:3px solid #d6a63e;background:#f6ce591f;padding:6px 9px;border-radius:0 5px 5px 0;overflow-wrap:anywhere;font-size:13px;line-height:1.65;color:var(--ink)}
+#gd-note{font-size:14px;line-height:1.65;background:var(--paper)}
+#gd-compose .gd-row{margin-top:9px;justify-content:flex-end}
+#gd-comments article{padding:17px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+#gd-comments article:last-child{border-bottom:none}
+#gd-comments .gd-author{justify-content:space-between;font-size:13px;margin-bottom:9px}
+#gd-comments .gd-quote{display:block;text-align:left;white-space:pre-wrap;width:100%}
+#gd-comments .gd-quote:hover{background:#f6ce5938}
+#gd-comments p{font-size:14px;line-height:1.75;white-space:pre-wrap}
+#gd-comments .gd-empty{font-size:13px;color:var(--muted);padding-top:17px}
+@media(max-width:830px){
+  #google-docs .gd-head{gap:5px;padding:12px}
+  #google-docs .gd-head>svg{display:none}
+  #google-docs .gd-head .btn,#google-docs .gd-head .main{padding-inline:9px}
+  #google-docs .gd-desk{grid-template-columns:minmax(0,1fr) 222px}
+  #google-docs .gd-aside{padding-inline:11px}
+}
+@media(max-width:600px){
+  #google-docs .gd-head{flex-wrap:wrap}
+  #gd-state{order:3;width:100%;padding-left:2px}
+  #google-docs .gd-desk{grid-template-columns:1fr;grid-template-rows:60% 40%}
+  #google-docs .gd-aside{border-left:none;border-top:1px solid var(--line)}
+  #google-docs .gd-page :is(textarea,pre){font-size:16px;padding:16px}
+}

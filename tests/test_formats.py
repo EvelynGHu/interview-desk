@@ -16,6 +16,11 @@ import snapshots
 BODY = " \r\n甲🌱\n乙 "  # Eight UTF-16 units after newline normalization.
 VALID = '{"mine":[[0,2,1],[2,5,7]],"ai":[[5,8,39]],"unknown":[[0,2,9]]}'
 UPDATE = '{"mine":[[0,1,8]]}'
+ANNOTATED = json.dumps({
+    "mine": [[0, 2, 64], [2, 5, 128], [6, 7, 256], [7, 8, 487]],
+    "comments": {"mine": [[0, 2, '确认: "1.2e3" 及 \\ 路径。\n🌱'], [2, 5, "后续核对"]],
+                 "ai": [[0, 1, "补证据"]], "unknown": [[2, 5, "查来源"]]},
+}, ensure_ascii=False)
 
 
 def fixture():
@@ -32,8 +37,17 @@ def changes():
                     '{"mine":[]}' + " " * 120000, '{"ai":[[0,1,1.0]]}'):
         yield dict(mark, formats=invalid), None
     for ranges in ([[0, 9, 1]], [[0, 0, 1]], [[-1, 2, 1]], [[0, 2, 0]], [[0, 2, 40]], [[0, 2, True]],
+                   [[0, 1, 104]], [[0, 1, 511]], [[0, 1, 512]],
                    [[0, 1, 2, 3]], [[0, 2.5, 1]], [[1, 4, 1], [2, 3, 2]], [[6, 7, 2], [1, 2, 3]]):
         yield dict(mark, formats=json.dumps({"mine": ranges})), None
+    for bad in ('{"comments":null}', '{"comments":[]}', '{"comments":{"invite":[]}}',
+                '{"comments":{"mine":[],"\\u006dine":[]}}', '{"comments":{},"comments":{}}',
+                '{"comments":{"mine":[[0,1e0,"文字"]]}}', '{"comments":{"mine":{} }}'):
+        yield dict(mark, formats=bad), None
+    for ranges in ([[0, 2, " \n"]], [[0, 2, None]], [[0, 1, False]], [[0, 1, 1]], [[1, 2, "a\0"]],
+                   [[False, 1, "a"]], [[2, 2, "b"]], [[1, 9, "c"]], [[0, 2, "📝" * 1001]],
+                   [[0, 2, "a"], [1, 3, "b"]], [[2, 3, "a"], [0, 1, "b"]], [[0, 1, "\ud800"]]):
+        yield dict(mark, formats=json.dumps({"comments": {"mine": ranges}})), None
     for tab in ("invite", "outline", "roster"):
         yield dict(mark, tab=tab, formatOnly=False, body="starred", formats=UPDATE), None
     yield dict(mark, formatOnly="true"), None
@@ -41,6 +55,9 @@ def changes():
     yield dict(base, expectedFormats=""), None
     yield dict(mark, body=BODY.strip()), None
     yield dict(mark, body=BODY.replace("\r\n", "\n")), None
+    yield dict(mark, formats=ANNOTATED), dict(formats_private=ANNOTATED)
+    yield dict(mark, formats=""), None
+    yield dict(mark, expectedFormats=ANNOTATED, formats=""), dict(formats_private=None)
     yield dict(mark, origins="uuu"), dict(formats_private=VALID)
     yield dict(mark, formats=""), None  # Stale compare, including deletions.
     yield dict(base, body="变动", formats=UPDATE, expectedFormats=""), None

@@ -5,11 +5,12 @@
 - **Windows** 参照[桌面浏览器版手册](desktop/README.md)，检查 Python 3.10 或更新版本，双击 `Start-Interview-Desk.cmd`。无需 Swift 或额外的 Python 包。
 - **Linux** 参照同一手册，运行 `sh start-desktop.sh`。
 - **手机** 可在电脑顶栏「设备同步」选择[同一 Wi-Fi 扫码或我的网盘](connect/README.md)。Mac 原生版还可用「手机访问」[配对私人服务器](mobile/README.md)。已有配对和配置请保留。用户只要求安装时不要开启局域网访问、设置网盘或部署服务器。
-- **Mac** 可用本机浏览器版，或按下文安装原生应用和 Skill。原生版升级运行 `bash install.sh --update`。
+- **Mac 增强版 1.17.1** 支持录音转写与整理、资料库右侧批注及 Google 文档。请在仓库根目录运行 `bash mac-plus/安装采访台增强版.command`，详见[增强版安装与使用说明](mac-plus/README.md)。增强版的应用、工作目录和配置均独立。首次安装后不会导入原有选题。已有增强版时请保留原应用及数据，安装程序不会覆盖它们。
+- **Mac 社区版** 可用本机浏览器版，或按下文安装社区版原生应用和 Skill。`bash install.sh --update` 只更新社区版。
 
 各桌面版都支持可选的「追问 AI」和「交给 Codex」，详见[助手使用说明](README.md#在受访者页追问-ai)。深度研究使用支持 `--image` 和 `--output-schema` 的 Codex CLI，快速问答也支持 Claude Code。原生 Mac 版可在应用里打开网页，桌面浏览器版可粘贴或上传截图。基本功能无需配置助手。验收时只用模拟资料，无需发起模型请求或开启同步。
 
-下文在当前用户的 Mac 上安装原生应用和配套 Skill，用临时目录里的模拟选题验收。已有采访资料不参与安装或测试。仅查看示例时直接打开 [示例 PDF](docs/example.pdf) 即可。
+下文在当前用户的 Mac 上安装社区版原生应用和配套 Skill，用临时目录里的模拟选题验收。已有采访资料不参与安装或测试。仅查看示例时直接打开 [示例 PDF](docs/example.pdf) 即可。
 
 ## 1. 准备源码和环境
 

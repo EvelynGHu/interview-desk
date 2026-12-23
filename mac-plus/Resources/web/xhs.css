@@ -1,0 +1,31 @@
+/* Use the desk's own theme and focus styles for the local invitation flow. */
+dialog .xhs-ack{display:flex;align-items:center;gap:8px;font-weight:400;line-height:1.6}
+dialog .xhs-ack input[type=checkbox]{width:16px;height:16px;flex:none;margin:0;accent-color:var(--pine)}
+.xhs-tools{flex-wrap:wrap;gap:8px}
+.xhs-tools .lite,.xhs-tools .main{padding-inline:12px}
+.xhs-tools .btn{padding-right:4px}
+.xhs-thread{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;border-bottom:1px solid var(--line);padding:10px 0 11px}
+.xhs-thread button{color:var(--pine);height:30px;padding-inline:4px}
+.xhs-thread span{color:var(--pine);background:var(--mint);padding:3px 8px;font-size:12px;border-radius:6px}
+.xhs-preview-title{display:flex;align-items:baseline;justify-content:space-between;margin-top:20px;font-size:13px}
+dialog .xhs-preview{margin:8px 0 12px;max-height:clamp(180px,calc(90vh - 310px),510px);font-size:15px;line-height:1.7}
+dialog .xhs-card{display:grid;gap:5px;color:var(--pine);font-size:14px;overflow-wrap:anywhere}
+dialog .xhs-card small{color:var(--muted);font-size:12px;user-select:text}
+.xhs-links{max-height:108px;overflow:auto;margin:6px 0}
+.xhs-links button{display:flex;max-width:100%;padding:6px;color:var(--pine);font-size:12px}
+.xhs-links button:hover{background:var(--mint);border-radius:6px}
+.xhs-links span{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+@media(max-width:970px){
+  .xhs-tools{gap:5px}
+  .xhs-tools button{font-size:12px}
+  .xhs-tools .lite,.xhs-tools .main{padding-inline:9px}
+  .xhs-tools .lite svg{display:none}
+}
+dialog .xhs-actions{flex-wrap:wrap}
+dialog .xhs-actions .btn,#xhs-status .btn{font-size:13px;color:var(--pine);padding:5px 8px}
+#xhs-target,#xhs-status:not(:empty){margin-top:6px;color:var(--pine);overflow-wrap:anywhere}
+#xhs-target.xhs-warning{color:var(--accent)}
+dialog .xhs-reason{margin-bottom:10px;overflow-wrap:anywhere}
+dialog .xhs-actions .main{min-width:98px;justify-content:center}
+dialog .xhs-actions .main:disabled{cursor:default}
+dialog input[name=link][readonly]{background:var(--side);color:var(--pine)}

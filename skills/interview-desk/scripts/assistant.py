@@ -5,6 +5,7 @@ import binascii
 import json
 import os
 from pathlib import Path
+import re
 import signal
 import shutil
 import subprocess
@@ -30,6 +31,20 @@ APP_DIRS = (Path("/Applications"), Path.home() / "Applications")
 
 class Notice(Exception):
     """Safe text for the local interface. Never show provider logs or error details."""
+
+
+def local_https_proxy():
+    """Honor an existing local macOS HTTPS proxy without copying the shell environment."""
+    from urllib import request
+    try:
+        address = request.getproxies().get("https", "")
+        match = re.fullmatch(r"https?://(?:localhost|127\.0\.0\.1|\[::1\]):([0-9]{1,5})/?", address, re.I)
+        if (match and 0 < int(match[1]) <= 65535
+                and not request.proxy_bypass("api.anthropic.com")):
+            return address
+    except (OSError, ValueError):
+        pass
+    return None
 
 
 def executable(provider):
@@ -198,6 +213,15 @@ def failure(provider, logs):
     """Recognize common statuses without revealing raw stderr, local paths or tokens."""
     s = logs.lower()
     name = "Codex" if provider == "codex" else "Claude Code"
+    # A gateway refusal can mention signing in, even though the account is valid.
+    # Distinguish explicit network policy from other 403s without echoing logs.
+    if re.search(r'\b(?:http(?:/\d(?:\.\d)?)?|status(?: code)?)\s*:?\s*403\b|'
+                 r'"api_error_status"\s*:\s*"?403\b|\b403 forbidden\b', s):
+        if provider == "claude" and any(fragment in s for fragment in (
+                "the network this request came from", "unsupported region",
+                "not available in your region", "network is not allowed")):
+            return Notice("Claude 拒绝了当前网络的请求（HTTP 403）。重新登录无法解决。请检查网络或改选其他助手。")
+        return Notice(f"{name} 拒绝了本次访问（HTTP 403）。请检查服务访问权限和网络。")
     if any(t in s for t in ("not logged in", "not authenticated", "authentication failed",
                             "invalid authentication", "unauthorized", "please log in",
                             "run /login", "run claude auth login", "invalid api key",
@@ -212,7 +236,7 @@ def failure(provider, logs):
         return Notice(f"暂时连不上 {name}，请检查网络后重试。")
     if any(t in s for t in ("unknown feature", "unexpected argument", "unknown option", "unrecognized option")):
         return Notice(f"本机 {name} 版本与采访台调用方式不兼容，请更新后重试。")
-    return Notice(f"{name} 没有返回完整的建议。请检查登录状态或稍后重试，原稿没有改动。")
+    return Notice(f"{name} 没有返回完整结果，原因未明。原稿没有改动。")
 
 
 def parse_result(provider, out, err, code):
@@ -283,6 +307,14 @@ def ask(req):
         # A Homebrew or npm command may invoke Node through /usr/bin/env.
         env = {"HOME": str(Path.home()), "PATH": "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin",
                "LANG": "zh_CN.UTF-8", "TMPDIR": tempfile.gettempdir()}
+        if provider == "claude" and sys.platform == "darwin":
+            # Claude Code uses USER to find the current Mac account's login.
+            # The native runner has no USER. Keep tokens and shell settings out.
+            import pwd
+            env["USER"] = pwd.getpwuid(os.getuid()).pw_name
+            proxy = local_https_proxy()
+            if proxy:
+                env["HTTPS_PROXY"] = proxy
         if os.name == "nt":
             env.update({k: os.environ[k] for k in ("USERPROFILE", "SystemRoot", "APPDATA",
                         "LOCALAPPDATA", "TEMP", "TMP", "PATH") if k in os.environ})

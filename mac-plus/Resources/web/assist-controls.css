@@ -1,0 +1,17 @@
+#desk-assists{flex:none;margin:0 18px;padding:8px 0;border-top:1px solid var(--line);min-height:77px}
+#desk-assists>div{display:flex;align-items:center;gap:3px}
+#desk-assists button[role=switch]{height:30px;flex:1;justify-content:flex-start;gap:8px;min-width:0;width:100%;border-radius:7px;padding:0 4px}
+#desk-assists button[role=switch]:hover:enabled{background:var(--mint)}
+#desk-assists button[role=switch]:disabled{opacity:.75}
+#desk-assists strong{font-size:13px;font-weight:550;white-space:nowrap}
+#desk-assists small{margin-left:auto;font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+#desk-assists i{flex:none;width:27px;height:16px;padding:2px;border-radius:12px;background:var(--fade)}
+#desk-assists i:after{content:'';display:block;width:12px;height:12px;border-radius:50%;background:white;box-shadow:0 1px 2px #0002}
+#desk-assists [aria-checked=true] i{background:var(--pine)}
+#desk-assists [aria-checked=true] i:after{transform:translateX(11px)}
+#desk-assists .find-once{font-size:12px;font-weight:600;color:var(--pine);background:var(--mint);height:25px;padding:0 7px 0 10px;border-radius:7px;flex-direction:row-reverse;gap:1px}
+#desk-assists .find-once svg{width:12px}
+#desk-assists .find-once:hover{background:var(--pine);color:white}
+#desk-assists button:focus-visible{outline:2px solid var(--pine);outline-offset:1px}
+@media(max-width:1080px){#desk-assists{margin:0 12px}}
+@media(max-height:710px){#desk-assists{padding-block:4px;min-height:65px}#desk-assists button[role=switch]{height:28px}#names .recfoot{padding-block:5px}}

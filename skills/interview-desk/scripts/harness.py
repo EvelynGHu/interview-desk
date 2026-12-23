@@ -42,25 +42,44 @@ def check_formats(raw, body):
     require(isinstance(raw, str) and len(raw) <= 120000, error)
     if not raw:
         return
+
+    # A comment can contain colons or JSON-like text. Check duplicate keys in
+    # every decoded object before json.loads silently drops the first value.
+    def unique(pairs):
+        fields = dict(pairs)
+        require(len(fields) == len(pairs), error)
+        return fields
+
     try:
-        groups = json.loads(raw)
+        require(len(raw.encode("utf-16-le")) <= 2 * 120000, error)
+        groups = json.loads(raw, object_pairs_hook=unique)
     except (ValueError, RecursionError):
         raise ValueError(error) from None
-    # Only the three source names may be strings. Counting separators rejects
-    # duplicate source keys that JSON decoders would silently overwrite.
-    require(isinstance(groups, dict) and raw.count(":") == len(groups)
-            and set(groups) <= {"mine", "ai", "unknown"}, error)
-    # DOM selection offsets count UTF-16 code units after newline normalization.
+    require(isinstance(groups, dict), error)
+    comments = groups.pop("comments", {})
+    sources = {"mine", "ai", "unknown"}
+    # Selections count UTF-16 units after newline normalization. Style runs
+    # and comment anchors are disjoint within their own source and layer.
     normalized = body.replace("\r\n", "\n").replace("\r", "\n")
     limit = len(normalized.encode("utf-16-le")) // 2
-    for ranges in groups.values():
-        require(isinstance(ranges, list), error)
-        previous = 0
-        for span in ranges:
-            require(isinstance(span, list) and len(span) == 3 and all(type(n) is int for n in span), error)
-            start, end, style = span
-            require(previous <= start < end <= limit and 1 <= style <= 39, error)
-            previous = end
+    for layer in (groups, comments):
+        require(isinstance(layer, dict) and set(layer) <= sources, error)
+        for ranges in layer.values():
+            require(isinstance(ranges, list), error)
+            previous = 0
+            for span in ranges:
+                require(isinstance(span, list) and len(span) == 3, error)
+                start, end, value = span
+                require(type(start) is int and type(end) is int and previous <= start < end <= limit, error)
+                if layer is comments:
+                    require(isinstance(value, str) and value.strip()
+                            and not re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ud800-\udfff]", value)
+                            and len(value.encode("utf-16-le")) <= 2 * 2000, error)
+                else:
+                    # Bits 3..5 select one of five colors. Higher bits encode
+                    # underline and heading level independently of the color.
+                    require(type(value) is int and 1 <= value <= 511 and ((value >> 3) & 7) <= 4, error)
+                previous = end
 
 
 def child(root, name):

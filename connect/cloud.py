@@ -6,6 +6,8 @@ treated as a fresh edit. The mobile inbox is append-only from the phone's side.
 """
 import base64
 from collections import deque
+from copy import deepcopy
+from datetime import datetime
 from contextlib import ExitStack
 from hashlib import sha256
 import json
@@ -180,6 +182,7 @@ def _envelope(blob):
 
 def _files(folder, skip=()):
     _info(folder, True)
+    _require(not os.path.lexists(folder / LIBRARY), SEPARATE)
     files = {}
     total = 0
     for path in sorted(folder.iterdir()):
@@ -249,6 +252,8 @@ class Cloud:
         self.settings = Path(settings).absolute()
         self.config = self.settings / "location.json"
         self.pending = None
+        self.library_pending = None
+        self.library_config = self.settings / "library.json"
         self.lock = Lock()
 
     def _folder(self, value):
@@ -347,9 +352,12 @@ class Cloud:
         return dict(localChanged=changed, written=bool(raw))
 
     def _dispatch(self, req, action):
+        if action in LIB_ACTIONS:
+            return self._library(req, action)
         if action == "cloudSet":
             value = req.get("folder")
             folder = "" if value == "" else str(self._folder(value))
+            _require(not folder or not os.path.lexists(Path(folder) / LIBRARY), SEPARATE)
             self.pending = None
             with ExitStack() as stack:
                 os.replace(_stage(stack, self.config, _json(dict(folder=folder))), self.config)
@@ -373,10 +381,12 @@ class Cloud:
     def run(self, req):
         with self.lock:
             action = req.get("action")
+            if action == "libraryStatus" and not os.path.lexists(self.settings):
+                return dict(ok=True, folder="", full=False)
             if action == "cloudStatus" and not os.path.lexists(self.settings):
                 return dict(ok=True, folder="")
             try:
-                if action == "cloudSet":
+                if action in ("cloudSet", "libraryRead", "libraryPause"):
                     self.settings.mkdir(mode=0o700, parents=True, exist_ok=True)
                 _info(self.settings, True)
                 with project_lock(self.settings, write=True):
@@ -387,3 +397,243 @@ class Cloud:
                 raise ValueError(STALE) from None
             except (OSError, UnicodeError, KeyError, TypeError, RecursionError, json.JSONDecodeError):
                 raise ValueError("同步未完成，请检查文件格式、网盘下载状态和文件夹权限。") from None
+
+    def _library(self, req, action):
+        # A dedicated protocol. Never feed library data to full-snapshot merge or vice versa.
+        cfg = json.loads(_read(self.library_config, MAX_FILE)) if os.path.lexists(self.library_config) else {}
+        _require(isinstance(cfg, dict))
+        if action == "libraryStatus":
+            return dict(folder=cfg.get("folder", ""), scope=cfg.get("scope"), full=bool(self._configured()))
+        if action == "libraryPause":
+            self.library_pending = None
+            with ExitStack() as stack:
+                os.replace(_stage(stack, self.library_config, b"{}"), self.library_config)
+            return dict(folder="")
+        if action == "libraryRead":
+            self.library_pending = None
+            folder = self._folder(req.get("folder"))
+            _require(str(folder) != self._configured(), SEPARATE)
+            head, blob = _library_file(folder)
+            baseline = self.settings / ("library-" + self._baseline(folder).name)
+            state = json.loads(_read(baseline, MAX_BATCH)) if os.path.lexists(baseline) else {}
+            _require(isinstance(state, dict))
+            _require(head or not state, "找不到先前的资料库副本，请等待下载完成，或另选空文件夹。")
+            ticket = secrets.token_urlsafe(24)
+            self.library_pending = dict(ticket=ticket, timeout=time.monotonic()+600, folder=folder,
+                                        baseline=baseline, state=state, head=head, cfg=cfg)
+            return dict(folder=str(folder), ticket=ticket, blob=blob)
+        p = self.library_pending
+        _require(p and p["ticket"] == req.get("ticket") and time.monotonic() < p["timeout"]
+                 and p["cfg"] == cfg, STALE)
+        folder = p["folder"]
+        _require(self._folder(str(folder)) == folder and str(folder) != self._configured(), SEPARATE)
+        if action == "libraryPreview":
+            _require("preview" not in p, STALE)
+            return _library_preview(self.root, p, req)
+        _require(action == "libraryCommit" and "preview" in p, STALE)
+        self.library_pending = None
+        baseline = p["baseline"]
+        _require((json.loads(_read(baseline, MAX_BATCH)) if os.path.lexists(baseline) else {}) == p["state"]
+                 and _library_file(folder)[0] == p["head"], STALE)
+        raw = _envelope(req.get("blob")) if p["write"] else None
+        head = _digest(raw) if raw else p["head"]
+        _require(not raw or head != p["head"])
+        with ExitStack() as stack:
+            state = dict(head=head, scope=p["scope"], hashes=p["hashes"])
+            _require(len(_json(state)) <= MAX_BATCH, "资料过多，请缩小同步范围。")
+            base = _stage(stack, baseline, _json(state))
+            config = _stage(stack, self.library_config, _json(dict(folder=str(folder), scope=p["scope"])))
+            pending = _stage(stack, folder / LIBRARY, raw) if raw else None
+            local = _capture(self.root)
+            _require(_digest(_json(local)) == p["revision"], STALE)
+            if p["preview"]:
+                install = _portable_install if os.name == "nt" else snapshots.install
+                install(self.root, local, _lib_apply(local, p["preview"]))
+            if pending:
+                _require(_library_file(folder)[0] == p["head"], STALE)
+                os.replace(pending, folder / LIBRARY)
+            os.replace(base, baseline)
+            os.replace(config, self.library_config)
+        return dict(written=bool(raw), localChanged=bool(p["preview"]))
+
+
+LIB_ACTIONS = ("libraryStatus", "libraryPause", "libraryRead", "libraryPreview", "libraryCommit")
+LIBRARY = "Library.idesk"
+SEPARATE = "请为资料库单独选择一个空文件夹或已有 Library.idesk 的文件夹。"
+LIB_CONFLICT = "两端同一份资料有冲突或内容被清空。请先备份并核对，或在新目录另建副本。"
+
+
+def _library_file(folder):
+    _info(folder, True)
+    head, blob = "", ""
+    for path in folder.iterdir():
+        if path.name == LIBRARY:
+            blob = _read(path).decode("ascii")
+            head = _digest(_envelope(blob))
+        elif path.name.casefold().endswith(".idesk") or path.name.casefold().startswith("library"):
+            raise ValueError(SEPARATE)
+        elif not path.name.startswith(".") and path.name.casefold() not in ("desktop.ini", "thumbs.db"):
+            raise ValueError(SEPARATE)
+    return head, blob
+
+
+def _scope(scope):
+    _require(isinstance(scope, dict) and set(scope) == {"projects", "tabs"})
+    names, tabs = scope["projects"], scope["tabs"]
+    _require(isinstance(names, list) and names and isinstance(tabs, list) and tabs,
+             "至少选择一个选题和一种资料类型。")
+    _require(all(isinstance(t, str) and t in harness.MATERIAL for t in tabs) and len(tabs) == len(set(tabs)))
+    _validate(dict(v=1, projects=[dict(project=n, log=[], docs={}, card="") for n in names]))
+    return dict(projects=sorted(names), tabs=sorted(tabs))
+
+
+def _lib_id(pid):
+    # Local identifiers can contain arbitrary legacy text. Never copy them verbatim.
+    return pid if re.fullmatch("lib_[a-f0-9]{32}", pid) else "lib_" + _digest(pid.encode())[:32]
+
+
+def _lib_validate(row, tabs):
+    _require(isinstance(row, dict) and set(row) == {"id", "name", "tab", "body", "origins", "formats"}
+             and all(isinstance(v, str) for v in row.values()))
+    _require(re.fullmatch("lib_[a-f0-9]{32}", row["id"]) and row["tab"] in tabs
+             and row["name"].strip() and len(row["name"]) <= 120 and row["body"].strip())
+    patch = dict(body=row["body"], formats=row["formats"], expectedFormats="")
+    if row["origins"]:
+        patch["origins"] = row["origins"]
+    harness.update_draft({}, row["tab"], patch)
+
+
+def _lib_local(local, scope):
+    records = {}
+    for p in local["projects"]:
+        if p["project"] not in scope["projects"]:
+            continue
+        for pid, person in harness.build(p["log"], p["docs"]).items():
+            d = person["drafts"]
+            for tab in scope["tabs"]:
+                if not d.get(tab, "").strip():
+                    continue
+                row = dict(id=_lib_id(pid), name=person["name"], tab=tab, body=d[tab],
+                           origins=d.get("origins_"+tab, ""), formats=d.get("formats_"+tab, ""))
+                _lib_validate(row, scope["tabs"])
+                key = (p["project"], row["id"], tab)
+                _require(key not in records, LIB_CONFLICT)
+                records[key] = row
+    return records
+
+
+def _lib_remote(payload, scope):
+    _require(isinstance(payload, dict) and set(payload) == {"snapshot", "scope", "history", "kind"}
+             and payload["kind"] == "library-v1" and _scope(payload["scope"]) == scope, SEPARATE)
+    snapshot = payload["snapshot"]
+    _require(isinstance(snapshot, dict) and set(snapshot) == {"v", "projects"}
+             and snapshot["v"] == 1 and isinstance(snapshot["projects"], list))
+    records, names = {}, []
+    for p in snapshot["projects"]:
+        _require(isinstance(p, dict) and set(p) == {"project", "records"}
+                 and p["project"] in scope["projects"] and isinstance(p["records"], list))
+        names.append(p["project"])
+        for row in p["records"]:
+            _lib_validate(row, scope["tabs"])
+            key = (p["project"], row["id"], row["tab"])
+            _require(key not in records)
+            records[key] = row
+    _require(names == scope["projects"] and records)
+    return records
+
+
+def _lib_apply(local, incoming):
+    result = deepcopy(local)
+    projects = {p["project"]:p for p in result["projects"]}
+    for name in sorted({k[0] for k in incoming}):
+        if name not in projects:
+            p = dict(project=name, card="# "+name+"\n", log=[], docs={})
+            projects[name] = p
+            result["projects"].append(p)
+        p = projects[name]
+        people = harness.build(p["log"], p["docs"])
+        ids = {_lib_id(pid):pid for pid in people}
+        _require(len(ids) == len(people), LIB_CONFLICT)
+        names = {person["name"].casefold() for person in people.values()}
+        for (project, uid, tab), row in incoming.items():
+            if project != name:
+                continue
+            if uid not in ids:
+                _require(row["name"].casefold() not in names and uid not in p["docs"], LIB_CONFLICT)
+                names.add(row["name"].casefold())
+                ids[uid] = uid
+                people[uid] = dict(name=row["name"])
+                # The selection contains no consent, history or do-not-contact status.
+                item = dict(id=uid, name=row["name"], event="暂停", note="资料库导入。联系前请核对原始约访进度。")
+                p["log"].append(dict(logged=datetime.now().astimezone().isoformat(timespec="seconds"), item=item))
+            pid = ids[uid]
+            _require(people[pid]["name"] == row["name"], LIB_CONFLICT)
+            draft = p["docs"].setdefault(pid, {})
+            draft[tab] = row["body"]
+            for key in ("origins", "formats"):
+                field = key + "_" + tab
+                if row[key]:
+                    draft[field] = row[key]
+                else:
+                    draft.pop(field, None)
+    _validate(result)
+    return result
+
+
+def _library_preview(root, p, req):
+    scope = _scope(req.get("scope"))
+    state = p["state"]
+    _require(not state or state.get("scope") == scope, SEPARATE)
+    remote, history = {}, []
+    if p["head"]:
+        payload = req.get("payload")
+        remote = _lib_remote(payload, scope)
+        history = payload["history"]
+        _require(isinstance(history, list) and all(isinstance(h, str) and re.fullmatch("[0-9a-f]{64}", h)
+                                                   for h in history))
+        _require(not state or state["head"] == p["head"] or state["head"] in history,
+                 "资料库副本已回退或存在分支，请等待网盘下载或核对副本。")
+    local = _capture(root)
+    here = _lib_local(local, scope)
+    if not remote:
+        available = {p["project"] for p in local["projects"]}
+        _require(set(scope["projects"]) <= available, "请选择本机已有选题。")
+    _require(here or remote, "所选范围内暂无可同步资料。")
+    previous = state.get("hashes", {})
+    _require(isinstance(previous, dict))
+    merged, incoming, outgoing, hashes = {}, {}, {}, {}
+    for key in sorted(here.keys() | remote.keys()):
+        left, right = here.get(key), remote.get(key)
+        token = _digest(_json(key))
+        prior = previous.get(token)
+        if prior:
+            _require(left and right, LIB_CONFLICT)
+        if left == right:
+            both = left
+        elif right is None or (prior and prior == _lib_hash(right)):
+            outgoing[key] = both = left
+        elif left is None or (prior and prior == _lib_hash(left)):
+            incoming[key] = both = right
+        else:
+            raise ValueError(LIB_CONFLICT)
+        hashes[token] = _lib_hash(both)
+        merged[key] = both
+    _require(previous.keys() <= hashes.keys(), LIB_CONFLICT)
+    preview = _lib_apply(local, incoming)
+    _require(_lib_local(preview, scope) == merged, LIB_CONFLICT)
+    if outgoing and p["head"]:
+        history = sorted(set(history) | {p["head"]})
+    snapshot = dict(v=1, projects=[dict(project=n, records=[v for k,v in merged.items() if k[0] == n])
+                                   for n in scope["projects"]])
+    payload = dict(kind="library-v1", scope=scope, snapshot=snapshot, history=history)
+    # Retain only the incoming selected records plus a revision guard between UI actions.
+    p.update(preview=incoming, ticket=secrets.token_urlsafe(24), scope=scope,
+             revision=_digest(_json(local)), hashes=hashes, write=bool(outgoing))
+    def summary(records):
+        return [dict(project=key[0], name=row["name"], tab=key[2]) for key,row in records.items()]
+    return dict(ticket=p["ticket"], payload=payload, first=not p["head"],
+                incoming=summary(incoming), outgoing=summary(outgoing), total=len(merged))
+
+
+def _lib_hash(row):
+    return _digest(json.dumps(row, ensure_ascii=False, sort_keys=True).encode())

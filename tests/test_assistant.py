@@ -8,6 +8,8 @@ import subprocess
 from tempfile import TemporaryDirectory
 import time
 import unittest
+from unittest.mock import patch
+from importlib.util import module_from_spec, spec_from_file_location
 
 HERE = Path(__file__).resolve().parents[1] / "skills/interview-desk/scripts"
 JPEG = base64.b64encode(b"\xff\xd8\xff\xe0" + b"mock screenshot" + b"\xff\xd9").decode()
@@ -22,6 +24,12 @@ if not deep:
     assert os.listdir('.') == []
 assert 'HOME' in os.environ
 assert 'OPENAI_API_KEY' not in os.environ and 'ANTHROPIC_API_KEY' not in os.environ
+assert 'CLAUDE_CODE_OAUTH_TOKEN' not in os.environ
+if sys.platform == 'darwin' and args[0] == '-p':
+    import pwd
+    assert os.environ.get('USER') == pwd.getpwuid(os.getuid()).pw_name
+else:
+    assert 'USER' not in os.environ
 assert 'INTERVIEW_DESK_CODEX' not in os.environ and 'INTERVIEW_DESK_CLAUDE' not in os.environ
 legacy = (pathlib.Path(__file__).parent / "older").exists()
 if args == ['exec','--help']:
@@ -64,6 +72,12 @@ if deep:
     (root / 'work').write_text(str(pathlib.Path.cwd()))
 if prompt == 'authentication':
     print('Not logged in. DO_NOT_ECHO',file=sys.stderr)
+    sys.exit(1)
+if prompt in ('blocked-network', 'blocked-permission'):
+    why = ('Request blocked before it reached the API (HTTP 403) · the network this request came from is not allowed'
+           if prompt == 'blocked-network' else 'permission denied')
+    print(json.dumps(dict(type='result', subtype='success', is_error=True, api_error_status=403,
+                          result=why+' DO_NOT_ECHO')))
     sys.exit(1)
 if prompt == 'timeout':
     marker = pathlib.Path(__file__).parent/'ready'
@@ -112,6 +126,28 @@ else:
 """
 
 
+class MacProxy(unittest.TestCase):
+    def test_use_only_configured_loopback_https_proxy(self):
+        spec = spec_from_file_location("desk_assistant", HERE / "assistant.py")
+        agent = module_from_spec(spec)
+        spec.loader.exec_module(agent)
+        with patch('urllib.request.getproxies') as proxy, patch('urllib.request.proxy_bypass', return_value=False) as bypass:
+            for address in ('http://127.0.0.1:8800', 'https://[::1]:8888/', 'http://localhost:8080'):
+                proxy.return_value = {'https': address}
+                self.assertEqual(agent.local_https_proxy(), address)
+            bypass.return_value = True
+            self.assertIsNone(agent.local_https_proxy())
+            bypass.assert_called_with('api.anthropic.com')
+            bypass.return_value = False
+            for address in ('', 'http://localhost:0', 'http://localhost:65536', 'http://remote.example:8080',
+                            'http://localhost:8888@remote.example:80', 'http://user:pass@localhost:1234',
+                            'socks5://localhost:8080', 'http://localhost:8888/test'):
+                proxy.return_value = {'https': address}
+                self.assertIsNone(agent.local_https_proxy())
+            proxy.side_effect = OSError
+            self.assertIsNone(agent.local_https_proxy())
+
+
 class Smoke(unittest.TestCase):
     def setUp(self):
         sandbox = TemporaryDirectory()
@@ -147,6 +183,15 @@ class Smoke(unittest.TestCase):
         self.assertTrue(self.call("search",search=True)["ok"])
         self.assertIn('Codex',self.call("search","claude",True)["error"])
 
+    @unittest.skipUnless(sys.platform == 'darwin', 'macOS login')
+    def test_mac_claude_login_with_minimal_environment(self):
+        for extra in ({}, {'USER': 'untrusted-shell-user', 'CLAUDE_CODE_OAUTH_TOKEN': 'fixture'}):
+            env = dict(HOME=str(self.root), PATH='/usr/bin:/bin', TMPDIR=str(self.root), **extra)
+            req = dict(op='ask', provider='claude', prompt='模拟转写稿')
+            reply = subprocess.run(self.cmd(), input=json.dumps(req), cwd=HERE, env=env,
+                                   capture_output=True, text=True, timeout=8, check=True)
+            self.assertEqual(json.loads(reply.stdout), {'ok': True, 'body': '模拟转写稿 已处理'})
+
     def test_failures(self):
         for provider in ('codex','claude'):
             self.assertIn("登录",self.call("authentication",provider)['error'])
@@ -156,6 +201,16 @@ class Smoke(unittest.TestCase):
         self.assertFalse(self.call("malformed",search="yes")['ok'])
         self.assertFalse(self.call("malformed",command="other")['ok'])
         self.assertFalse(self.call("malformed",provider="other")['ok'])
+
+    def test_403_is_not_an_authentication_failure(self):
+        blocked = self.call('blocked-network', 'claude')['error']
+        self.assertIn('当前网络', blocked)
+        self.assertIn('HTTP 403', blocked)
+        self.assertNotIn('请先在本机登录', blocked)
+        other = self.call('blocked-permission', 'claude')['error']
+        self.assertIn('访问权限', other)
+        self.assertNotIn('当前网络', other)
+        self.assertNotIn('登录', self.call('failed', 'claude')['error'])
 
     def test_feature_detection(self):
         (self.root / "older").touch()

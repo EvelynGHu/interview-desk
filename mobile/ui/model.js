@@ -51,18 +51,33 @@
     if (!raw) return;
     let groups;
     try { groups = JSON.parse(raw); } catch { throw new Error(error); }
-    // Match harness.py, including duplicate source keys and decimal/exponent forms.
-    requireThat(object(groups) && !/\d[.eE]/.test(raw) &&
-      (raw.match(/:/g) || []).length === Object.keys(groups).length, error);
+    // Ignore quoted text (including escaped quotes) when counting keys
+    // and rejecting decimal or exponent notation, as in harness.py.
+    requireThat(object(groups), error);
+    const comments = own(groups, "comments") ? groups.comments : {};
+    requireThat(object(comments), error);
+    const tokens = raw.replace(/"(?:[^"\\]|\\.)*"/g, "");
+    requireThat(!/\d[.eE]/.test(tokens) &&
+      (tokens.match(/:/g) || []).length === Object.keys(groups).length + Object.keys(comments).length, error);
+    delete groups.comments;
     const limit = body.replace(/\r\n?/g, "\n").length;
-    for (const [source, ranges] of Object.entries(groups)) {
-      requireThat(["mine", "ai", "unknown"].includes(source) && Array.isArray(ranges), error);
-      let previous = 0;
-      for (const span of ranges) {
-        requireThat(Array.isArray(span) && span.length === 3 && span.every(Number.isInteger), error);
-        const [start, end, style] = span;
-        requireThat(previous <= start && start < end && end <= limit && style >= 1 && style <= 39, error);
-        previous = end;
+    for (const layer of [groups, comments]) {
+      for (const [source, ranges] of Object.entries(layer)) {
+        requireThat(["mine", "ai", "unknown"].includes(source) && Array.isArray(ranges), error);
+        let previous = 0;
+        for (const span of ranges) {
+          requireThat(Array.isArray(span) && span.length === 3, error);
+          const [start, end, value] = span;
+          requireThat(Number.isInteger(start) && Number.isInteger(end) &&
+            previous <= start && start < end && end <= limit, error);
+          if (layer === comments) {
+            requireThat(typeof value === "string" && value.length <= 2000 && strip(value) &&
+              !/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ud800-\udfff]/u.test(value), error);
+          } else {
+            requireThat(Number.isInteger(value) && value >= 1 && value <= 511 && ((value >> 3) & 7) <= 4, error);
+          }
+          previous = end;
+        }
       }
     }
   }
@@ -374,7 +389,7 @@
         checkFormats(req.formats, fields[tab]);
         if (req.formats) fields[key] = req.formats;
         else delete fields[key];
-      } else if (material.has(tab) && fields[tab] !== r.drafts[tab]) delete fields[key];
+      } else if ((material.has(tab) || event) && fields[tab] !== r.drafts[tab]) delete fields[key];
       if (!only && material.has(tab)) {
         const field = "origins_" + tab;
         if (own(req, "origins") && draft) {

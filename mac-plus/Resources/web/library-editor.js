@@ -1,0 +1,752 @@
+// One toolbar for all the visible drafts. Each editable has its own text, style
+// runs, comments and undo history. Rich text never enters the plain text field.
+(() => {
+  'use strict';
+  const {normalize,pieces,editRuns,styleRuns}=window.deskFormat;
+  const bits={bold:1,italic:2,highlight:4,underline:64};
+  const headings=['paragraph','h1','h2','h3'];
+  const headingMask=384;
+  const icon=path=>`<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"><path d="${path}"/></svg>`;
+  const tool=(key,title,mark)=>`<button type="button" data-fmt="${key}" aria-label="${title}" title="${title}">${mark}</button>`;
+  const sep='<span class="lib-sep"></span>';
+  const toolbar=`
+    <div id="lib-tools" role="group" aria-label="文档格式" hidden>
+      ${tool('undo','撤销 ⌘Z',icon('M9 5 4 10l5 5M5 10h9a6 6 0 0 1 0 12h-3'))}
+      ${tool('redo','重做 ⇧⌘Z',icon('m15 5 5 5-5 5M19 10h-9a6 6 0 0 0 0 12h3'))}
+      ${sep}
+      <select id="paper-level" aria-label="段落样式" title="设置当前段落或选中的段落">
+        <option value="paragraph">正文</option><option value="h1">大标题</option>
+        <option value="h2">中标题</option><option value="h3">小标题</option>
+      </select>
+      ${tool('comment','添加或查看批注 ⇧⌘M',icon('M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-8l-5 4v-4H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM12 8v6M9 11h6')+'批注')}
+      ${sep}
+      ${tool('bold','加粗 ⌘B','<b>B</b>')}
+      ${tool('italic','斜体 ⌘I','<i>I</i>')}
+      ${tool('underline','下划线 ⌘U','<u>U</u>')}
+      ${tool('highlight','高亮','<strong>高亮</strong>')}
+      <span class="paper-break"></span>
+      ${sep}
+      <span class="paper-group">
+      ${['默认文字颜色','红色','蓝色','绿色','紫色'].map((title,i)=>`<button type="button" data-fmt-color="${i}" aria-label="${title}" title="${title}"><span>${i?'✓':'A'}</span></button>`).join('')}
+      </span>
+      ${sep}
+      <span class="paper-group">
+      ${tool('bullet','项目符号列表',icon('M9 6h12M9 12h12M9 18h12M3 6h1M3 12h1M3 18h1'))}
+      ${tool('number','编号列表',icon('M10 7h11M10 17h11M3 5l2-1v5M3 9h4M3 15c0-3 5-3 3 0l-3 4h4'))}
+      ${tool('clear','清除格式',icon('M4 5h15M12 5 7 20m7-6 6 6m0-6-6 6'))}
+      </span>
+      <span class="fill"></span>
+      <span id="lib-save" role="status" title="修改会自动存到本机，也可按 ⌘S"></span>
+    </div>
+    <div id="paper-comment" hidden role="group" aria-labelledby="paper-note-title">
+      <h2 id="paper-note-title">添加批注</h2>
+      <blockquote></blockquote>
+      <textarea aria-label="批注内容" placeholder="写下批注…" maxlength="2000" rows="3"></textarea>
+      <div class="row">
+        <button type="button" data-note="delete" class="btn">删除批注</button>
+        <div class="fill"></div>
+        <button type="button" data-note="cancel" class="btn">取消</button>
+        <button type="button" data-note="save" class="main" title="⌘ Enter">添加批注</button>
+      </div>
+    </div>
+    <div id="lib-issue" role="alert" hidden><span></span>
+      <button type="button" data-recover="locate">定位</button>
+      <button type="button" data-recover="retry">重试</button>
+      <button type="button" data-recover="empty" hidden>确认清空</button>
+      <button type="button" data-recover="reset">放弃本条修改</button>
+    </div>`;
+
+  // Use text-node offsets everywhere, including search hits, mixed formats and emoji.
+  function position(page){
+    const selection=window.getSelection();
+    if(!selection?.rangeCount)return;
+    const r=selection.getRangeAt(0);
+    if(!page.contains(r.startContainer)||!page.contains(r.endContainer))return;
+    const before=document.createRange();
+    before.setStart(page,0);before.setEnd(r.startContainer,r.startOffset);
+    const start=before.toString().length;
+    return [start,start+r.toString().length];
+  }
+  function textRange(s,a,b){
+    const walk=document.createTreeWalker(s.page,NodeFilter.SHOW_TEXT);
+    let text=walk.nextNode(),start=0;
+    function point(i){
+      while(text&&start+text.length<i){start+=text.length;text=walk.nextNode()}
+      return text?[text,i-start]:[s.page,0];
+    }
+    const range=document.createRange();
+    range.setStart(...point(a));range.setEnd(...point(b));
+    return range;
+  }
+  function setRange(s){
+    const range=textRange(s,...s.sel);
+    const selection=window.getSelection();
+    selection.removeAllRanges();selection.addRange(range);
+    return range;
+  }
+  function remember(s){
+    if(!s||s.composing)return;
+    const pos=position(s.page);
+    if(pos&&(s.sel[0]!==pos[0]||s.sel[1]!==pos[1])){
+      s.sel=pos;s.typing=null;
+    }
+  }
+  function snapshot(s){return {body:s.body,runs:s.runs,comments:s.comments,sel:s.sel,typing:s.typing}}
+  function checkpoint(s){
+    // Bound history for long transcripts, while keeping individual changes undoable after save.
+    if(s.undo.length>=Math.min(80,Math.max(8,Math.floor(4000000/Math.max(1,s.body.length)))))s.undo.shift();
+    s.undo.push(snapshot(s));s.redo.length=0;
+  }
+  function caretStyle(s){
+    const pos=s.sel[0];
+    if(s.typing!=null)return s.typing;
+    const atStart=pos===0||s.body[pos-1]==='\n';
+    return s.runs.find(([a,b])=>atStart?a<=pos&&pos<b:a<pos&&pos<=b)?.[2]??0;
+  }
+  function paragraphRange(s){
+    const [a,b]=s.sel;
+    const start=a?s.body.lastIndexOf('\n',a-1)+1:0;
+    const stop=s.body.indexOf('\n',Math.max(a,b-1));
+    return [start,stop<0?s.body.length:stop];
+  }
+  // Comments follow surviving text. Never attach a deleted sentence's note
+  // to its neighbour, and never mutate a saved or undoable snapshot.
+  function moveNotes(comments,a,b,length){
+    if(!comments.length)return comments;
+    const shift=length-(b-a),result=[];
+    for(const [from,to,note] of comments){
+      if(to<=a)result.push([from,to,note]);
+      else if(from>=b)result.push([from+shift,to+shift,note]);
+      else if(from===a&&to===b&&length)result.push([a,a+length,note]);
+      else if(from<a||to>b)result.push([from<a?from:a+length,to>b?to+shift:a,note]);
+    }
+    return result;
+  }
+  function replace(s,a,b,value){
+    let runs=editRuns(s.runs,a,b,value.length);
+    s.comments=moveNotes(s.comments,a,b,value.length);
+    let typing=s.typing??(a===b&&!value.includes('\n')?s.runs.find(r=>r[1]===a)?.[2]:null);
+    if(typing==null&&value&&!value.includes('\n')){
+      const heading=s.runs.find(([start,end,mask])=>start<=a&&a<end&&(mask&headingMask));
+      if(heading&&(a===heading[0]||b>a))typing=heading[2]&headingMask;
+    }
+    if(value&&typing!=null){
+      // Explicitly selected typing style takes priority over a surrounding run.
+      const kept=[];
+      for(const [left,right,m] of runs){
+        if(left<a)kept.push([left,Math.min(a,right),m]);
+        if(right>a+value.length)kept.push([Math.max(a+value.length,left),right,m]);
+      }
+      if(typing)kept.push([a,a+value.length,typing]);
+      runs=normalize(s.body.slice(0,a)+value+s.body.slice(b),kept);
+    }
+    s.body=s.body.slice(0,a)+value+s.body.slice(b);
+    s.runs=runs;
+  }
+  function list(s,fmt){
+    const [left,right]=s.sel;
+    const start=left?s.body.lastIndexOf('\n',left-1)+1:0;
+    const end=s.body.indexOf('\n',Math.max(left,right-1));
+    const lines=s.body.slice(start,end===-1?undefined:end).split('\n');
+    const pattern=fmt==='number'?/^\d+[.、] /:/^• /;
+    const remove=lines.every(line=>!line||pattern.test(line))&&lines.some(line=>pattern.test(line));
+    let cursor=start,index=1;
+    const changes=[];
+    for(const line of lines){
+      if(line||lines.length===1){
+        const old=line.match(/^(?:\d+[.、]|•) /)?.[0]||'';
+        const prefix=remove?'':fmt==='number'?(index++)+'. ':'• ';
+        changes.push([cursor,cursor+old.length,prefix]);
+      }
+      cursor+=line.length+1;
+    }
+    checkpoint(s);s.typing=null;
+    for(const [a,b,prefix] of changes.reverse()){
+      replace(s,a,b,prefix);
+      s.sel=s.sel.map(i=>i<a?i:Math.max(a,i-(b-a))+prefix.length);
+    }
+  }
+  // Cards live outside the editable element, so copying, offsets, the IME and
+  // undo all see exactly the same plain text with or without the margin.
+  function mountMargins(pages,onEdit){
+    const rows=new Map(),events=new AbortController();
+    let current,composer,frame;
+    const listen=(el,name,fn)=>el.addEventListener(name,fn,{signal:events.signal});
+    const markTop=anchor=>anchor?.getClientRects()[0]?.top;
+    function layout(row){
+      const {rail,items}=row;
+      const origin=rail.getBoundingClientRect().top;
+      // Read geometry together. Move earlier cards up if necessary to make
+      // room for the selected one, then flow the rest down without overlap.
+      const slots=items.map(({card,anchor})=>({
+        card,top:Math.max(0,Math.round((markTop(anchor)??origin)-origin-7)),
+        height:card.offsetHeight
+      }));
+      const pivot=slots.findIndex(slot=>slot.card===composer?.form||slot.card===current?.card);
+      for(let i=pivot-1;i>=0;i--){
+        const slot=slots[i];
+        slot.top=Math.min(slot.top,slots[i+1].top-10-slot.height);
+      }
+      let bottom=0;
+      for(const slot of slots){
+        const top=Math.max(bottom,slot.top);
+        slot.card.style.top=top+'px';
+        bottom=top+slot.height+10;
+      }
+      rail.style.minHeight=bottom+'px';
+    }
+    function resize(){
+      if(!frame)frame=requestAnimationFrame(()=>{
+        frame=0;
+        for(const row of rows.values())layout(row);
+      });
+    }
+    const observer=new ResizeObserver(resize);
+    observer.observe(pages);
+    function reveal(row,card,preferCard){
+      const slot=row.items.find(x=>x.card===card);
+      if(!slot)return;
+      const viewport=pages.getBoundingClientRect(),rect=card.getBoundingClientRect();
+      const anchor=markTop(slot.anchor)??rect.top;
+      let top=Math.min(rect.top,anchor),bottom=Math.max(rect.bottom,anchor+25);
+      if(bottom-top>viewport.height-20){
+        top=preferCard?rect.top:anchor;
+        bottom=preferCard?Math.min(rect.bottom,top+viewport.height-20):anchor+25;
+      }
+      if(top<viewport.top+10)pages.scrollTop+=top-viewport.top-10;
+      else if(bottom>viewport.bottom-10)pages.scrollTop+=bottom-viewport.bottom+10;
+    }
+    function clear(){
+      if(!current)return;
+      current.card.classList.remove('is-current');
+      for(const el of current.marks)el.classList.remove('is-current');
+      current=null;
+    }
+    function activate(page,index,preferCard=true){
+      const row=rows.get(page),item=row?.items.find(x=>x.index===index);
+      if(!item||composer)return;
+      clear();
+      current=item;
+      item.card.classList.add('is-current');
+      for(const el of item.marks)el.classList.add('is-current');
+      layout(row);
+      reveal(row,item.card,preferCard);
+    }
+    function render(page,body,comments){
+      let row=rows.get(page);
+      const adding=composer?.page===page?composer:null;
+      const article=page.closest('article');
+      if(row?.items.includes(current))clear();
+      if(!comments.length&&!adding){
+        if(row){
+          observer.unobserve(page);
+          row.rail.remove();rows.delete(page);article.classList.remove('paper-annotated');
+        }
+        return;
+      }
+      if(!row){
+        const rail=document.createElement('div');
+        rail.className='paper-margin';
+        rail.setAttribute('role','region');rail.setAttribute('aria-label','正文批注');
+        article.classList.add('paper-annotated');
+        article.append(rail);row={rail,items:[],cards:[]};
+        rows.set(page,row);observer.observe(page);
+      }
+      const marks=comments.map(()=>[]);
+      for(const el of page.querySelectorAll('.fmt-comment')){
+        el.title='查看右侧批注';
+        marks[Number(el.dataset.comment)]?.push(el);
+      }
+      const previous=row.cards;
+      row.items=comments.map(([left,right,note],index)=>{
+        const card=previous[index]||document.createElement('div');
+        card.hidden=false;
+        card.className='paper-card';
+        card.dataset.comment=index;
+        if(!card.firstChild){
+          card.innerHTML='<div class="paper-card-bar"><button type="button" data-note="locate" title="定位原句">'+
+            icon('M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-8l-5 4v-4H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z')+
+            '<span></span></button>'+(onEdit?'<button type="button" data-note="edit" title="编辑批注" aria-label="编辑批注">'+
+            icon('m14 5 5 5M4 20l5-1L21 7a2 2 0 0 0 0-3l-1-1a2 2 0 0 0-3 0L5 15Z')+'</button>':'')+
+            '</div><div class="paper-note-text"></div>';
+          row.rail.append(card);
+        }
+        const quote=card.querySelector('span'),content=card.querySelector('.paper-note-text');
+        const excerpt=body.slice(left,right).trim().slice(0,90).replace(/\s+/g,' ');
+        if(quote.textContent!==excerpt)quote.textContent=excerpt;
+        if(content.textContent!==note)content.textContent=note;
+        return {index,card,marks:marks[index],anchor:marks[index][0],left};
+      });
+      for(const old of previous.slice(comments.length))old.remove();
+      row.cards=row.items.map(x=>x.card);
+      if(adding){
+        const {form,left,index,range}=adding;
+        const original=row.items[index];
+        if(original){
+          original.card.hidden=true;
+          for(const el of original.marks)el.classList.add('is-current');
+        }
+        const at=original?index:row.items.filter(x=>x.left<left).length;
+        row.rail.insertBefore(form,row.items[at]?.card||null);
+        row.items.splice(at,original?1:0,{card:form,anchor:range});
+        observer.observe(form);
+      }
+      layout(row);
+    }
+    function compose(page,body,comments,index,left,range,form){
+      clear();composer={page,form,left,index,range};
+      form.hidden=false;
+      render(page,body,comments);
+      if(index<0&&window.CSS?.highlights&&window.Highlight)CSS.highlights.set('paper-proposal',new Highlight(range));
+      reveal(rows.get(page),form,true);
+    }
+    function finish(){
+      const {form}=composer;
+      observer.unobserve(form);
+      form.hidden=true;
+      window.CSS?.highlights?.delete('paper-proposal');
+      composer=null;
+    }
+    listen(pages,'click',e=>{
+      const card=e.target.closest('.paper-card');
+      if(card){
+        e.stopPropagation();
+        if(composer)return;
+        const page=card.closest('article').querySelector('.lib-body'),index=Number(card.dataset.comment);
+        if(e.target.closest('[data-note=edit]'))onEdit?.(page,index);
+        else activate(page,index,false);
+      }else if(!composer&&!e.target.closest('.fmt-comment'))clear();
+    });
+    listen(window,'resize',resize);
+    document.fonts?.ready.then(()=>{if(!events.signal.aborted)resize()});
+    function dispose(){
+      events.abort();observer.disconnect();cancelAnimationFrame(frame);
+      if(composer)window.CSS?.highlights?.delete('paper-proposal');
+      rows.clear();
+    }
+    return {render,activate,compose,finish,dispose};
+  }
+  function readOnly(root,row){
+    const pages=root.querySelector('.paper-pages'),page=pages.querySelector('.lib-body');
+    const margin=mountMargins(pages);
+    margin.render(page,row.body,row.comments||[]);
+    page.addEventListener('click',e=>{
+      const mark=e.target.closest('.fmt-comment');
+      if(mark)margin.activate(page,Number(mark.dataset.comment));
+    });
+    return {dirty:()=>false,flush:async()=>{},dispose:margin.dispose};
+  }
+  function mount({root,entries,paint,save,onEdit,allowClear=false}){
+    const tools=root.querySelector('#lib-tools'),issue=root.querySelector('#lib-issue');
+    const pages=root.querySelector('#lib-pages,.paper-pages'),status=root.querySelector('#lib-save');
+    const level=tools.querySelector('#paper-level'),composerBox=root.querySelector('#paper-comment');
+    const field=composerBox.querySelector('textarea'),submit=composerBox.querySelector('[data-note=save]');
+    const buttons=Array.from(tools.querySelectorAll('button'));
+    const events=new AbortController(),listen=(el,key,fn)=>el.addEventListener(key,fn,{signal:events.signal});
+    const states=new Map(),pending=new Set();
+    let active,job,timer,failed,noteTarget;
+    const margin=mountMargins(pages,(page,index)=>editNote(state(page),index));
+    const dirty=()=>!!(pending.size||job||noteTarget);
+    function controls(){
+      const s=active;
+      let masks=[];
+      if(s){
+        const [start,end]=s.sel;
+        masks=start===end?[caretStyle(s)]:[...pieces(s.body.length,s.runs)].filter(([a,b])=>a<end&&b>start).map(r=>r[2]);
+      }
+      level.disabled=!s||s.composing;
+      level.value=headings[(masks[0]>>7)&3];
+      for(const button of buttons){
+        const {fmt,fmtColor}=button.dataset;
+        button.disabled=!s||s.composing||(fmt==='undo'&&!s.undo.length)||(fmt==='redo'&&!s.redo.length);
+        if(fmt in bits||fmtColor!==undefined){
+          const count=masks.filter(m=>fmtColor!==undefined?((m>>3)&7)===Number(fmtColor):m&bits[fmt]).length;
+          button.setAttribute('aria-pressed',!count?'false':count===masks.length?'true':'mixed');
+        }
+      }
+    }
+    const clearButton=issue.querySelector('[data-recover=empty]');
+    function indicate(){
+      status.textContent=failed?'未保存':noteTarget?'批注待确认':job?'保存中…':pending.size?'待保存':'已存到本机';
+      status.dataset.state=failed?'error':dirty()?'pending':'saved';
+      issue.hidden=!failed;
+      clearButton.hidden=!failed||!allowClear||!!failed.s.body.trim();
+      if(failed)issue.querySelector('span').textContent=failed.s.row.name+' · '+failed.message;
+      signal();
+    }
+    // Writes share a project revision. Serialize them across rows, and only
+    // acknowledge the snapshot that was sent, never keystrokes made in flight.
+    async function drain(){
+      while(pending.size){
+        const s=pending.values().next().value;
+        if(s.composing)throw Error('请先完成正在输入的文字。');
+        const current=snapshot(s);
+        if(s.clear){current.clear=true;s.clear=false}
+        try{
+          if(current.body!==s.saved.body||JSON.stringify(current.runs)!==JSON.stringify(s.saved.runs)||
+             JSON.stringify(current.comments)!==JSON.stringify(s.saved.comments))
+            await save(s.row,current);
+        }catch(error){
+          failed={s,message:error.message||'无法保存修改，请重试。'};
+          throw error;
+        }
+        s.saved=current;
+        if(!s.composing&&s.body===current.body&&s.runs===current.runs&&s.comments===current.comments)pending.delete(s);
+        else{pending.delete(s);pending.add(s)}
+      }
+    }
+    async function flush(){
+      clearTimeout(timer);
+      if(job)await job;
+      if(failed)throw Error(failed.message);
+      if(!pending.size)return;
+      job=drain().finally(()=>{job=null;indicate()});
+      indicate();await job;
+    }
+    function autosave(){flush().catch(()=>{})}
+    function schedule(s){
+      if(failed?.s===s)failed=null;
+      pending.add(s);clearTimeout(timer);
+      if(!s.composing)timer=setTimeout(autosave,650);
+      indicate();
+    }
+    function draw(s,focus=true){
+      const top=pages.scrollTop;
+      s.page.innerHTML=paint(s.row,s.body,s.runs,s.comments);
+      s.page.classList.toggle('paper-empty',!s.body);
+      if(!s.body||s.body.endsWith('\n'))s.page.append(document.createElement('br'));
+      margin.render(s.page,s.body,s.comments);
+      if(!focus)return;
+      const {sel,typing}=s;
+      s.page.focus({preventScroll:true});
+      s.sel=sel;s.typing=typing;
+      const range=setRange(s);
+      pages.scrollTop=top;
+      if(range.collapsed){
+        const caret=range.getBoundingClientRect(),box=pages.getBoundingClientRect();
+        if(caret.height&&caret.bottom>box.bottom-24)pages.scrollTop+=caret.bottom-box.bottom+24;
+        else if(caret.height&&caret.top<box.top+8)pages.scrollTop-=box.top+8-caret.top;
+      }
+    }
+    function changed(s){
+      s.clear=false;
+      onEdit?.(s.body);
+      schedule(s);
+      draw(s,document.activeElement===s.page||tools.contains(document.activeElement));controls();
+    }
+    function insert(s,value){
+      if(s.composing)return;
+      remember(s);
+      const [a,b]=s.sel;
+      value=value.replace(/\r\n?/g,'\n');
+      checkpoint(s);replace(s,a,b,value);
+      s.sel=[a+value.length,a+value.length];changed(s);
+    }
+    function lineBreak(s,continueList){
+      const [a,b]=s.sel,start=a?s.body.lastIndexOf('\n',a-1)+1:0;
+      const before=s.body.slice(start,a);
+      const marker=continueList&&a===b&&before.match(/^(?:•|(\d{1,6})([.、])) /);
+      s.typing=null;
+      if(!marker)return insert(s,'\n');
+      if(before===marker[0]&&(a===s.body.length||s.body[a]==='\n')){
+        checkpoint(s);replace(s,start,a,'');s.sel=[start,start];changed(s);return;
+      }
+      insert(s,'\n'+(marker[1]?String(Number(marker[1])+1)+marker[2]+' ':'• '));
+    }
+    function readInput(s){
+      if(s.composing)return;
+      const next=s.page.textContent,caret=position(s.page)||[next.length,next.length];
+      if(s.body===next){s.sel=caret;controls();return}
+      const limit=Math.min(s.body.length,next.length);
+      let a=0,tail=0;
+      while(a<limit&&a<caret[0]&&s.body[a]===next[a])a++;
+      while(tail<limit-a&&tail<next.length-caret[0]&&s.body.at(-1-tail)===next.at(-1-tail))tail++;
+      if(a&&/[\uD800-\uDBFF]/.test(s.body[a-1]))a--;
+      if(tail&&/[\uDC00-\uDFFF]/.test(s.body.at(-tail)))tail--;
+      checkpoint(s);
+      replace(s,a,s.body.length-tail,next.slice(a,next.length-tail));
+      s.sel=caret;changed(s);
+    }
+    function editNote(s,index){
+      if(noteTarget||s.composing)return;
+      let [left,right]=s.sel;
+      if(index==null){
+        index=s.comments.findIndex(([a,b])=>a<=left&&right<=b&&(left!==right||left<b));
+        if(index<0&&!s.body.slice(left,right).trim()){
+          notify('先选中要批注的文字，再点「批注」。');return;
+        }
+        if(index<0&&s.comments.some(([a,b])=>a<right&&b>left)){
+          notify('选区包含已有批注。点标记处可修改，或另选一段文字。');return;
+        }
+      }
+      const existing=s.comments[index];
+      if(existing)[left,right]=existing;
+      const range=textRange(s,left,right);
+      noteTarget={s,left,right,index,editable:s.page.contentEditable};
+      // Freeze only the anchor's text while its unsaved comment is open.
+      // The other cards, scroll position and full document remain visible.
+      s.page.contentEditable='false';
+      tools.inert=true;
+      const label=existing?'保存批注':'添加批注';
+      composerBox.querySelector('h2').textContent=existing?'编辑批注':label;
+      composerBox.querySelector('blockquote').textContent=s.body.slice(left,right);
+      composerBox.querySelector('[data-note=delete]').hidden=!existing;
+      field.value=existing?.[2]||'';
+      submit.textContent=label;submit.disabled=true;
+      margin.compose(s.page,s.body,s.comments,index,left,range,composerBox);
+      field.focus({preventScroll:true});field.setSelectionRange(field.value.length,field.value.length);
+      indicate();
+    }
+    function closeNote(action){
+      if(!noteTarget)return;
+      const {s,left,right,index}=noteTarget;
+      const save=action==='save',value=field.value.trim();
+      if(save&&(submit.disabled||!value))return;
+      if(action==='delete'&&!confirm('删除这条批注？正文会保留。'))return;
+      if(save||action==='delete'){
+        checkpoint(s);
+        const next=s.comments.filter((_,i)=>i!==index);
+        if(save)next.push([left,right,value]);
+        s.comments=next.sort((a,b)=>a[0]-b[0]);
+      }
+      s.page.contentEditable=noteTarget.editable;
+      noteTarget=null;tools.inert=false;
+      margin.finish();tools.after(composerBox);field.value='';
+      composerBox.querySelector('blockquote').textContent='';
+      s.page.focus({preventScroll:true});s.sel=save?[right,right]:[left,right];
+      if(save||action==='delete'){changed(s);autosave()}
+      else{margin.render(s.page,s.body,s.comments);setRange(s);controls();indicate()}
+      if(save||action==='cancel'&&index>=0){
+        margin.activate(s.page,s.comments.findIndex(c=>c[0]===left&&c[1]===right));
+      }
+    }
+    listen(composerBox,'click',e=>{
+      e.stopPropagation();
+      const button=e.target.closest('[data-note]');
+      if(button)closeNote(button.dataset.note);
+    });
+    listen(composerBox,'input',()=>{
+      if(!noteTarget)return;
+      const {s,index}=noteTarget;
+      submit.disabled=!field.value.trim()||field.value.trim()===s.comments[index]?.[2];
+    });
+    listen(composerBox,'keydown',e=>{
+      e.stopPropagation();
+      if(e.isComposing||e.keyCode===229)return;
+      if(e.key==='Escape'){e.preventDefault();closeNote('cancel');return}
+      if((e.metaKey||e.ctrlKey)&&(e.key==='Enter'||e.key.toLowerCase()==='s')){
+        e.preventDefault();closeNote('save');
+      }
+    });
+    function command(fmt,color){
+      const s=active;
+      if(!s||s.composing||noteTarget)return;
+      if(document.activeElement===s.page)remember(s);
+      if(fmt==='comment'){editNote(s);return}
+      if(headings.includes(fmt)){
+        const range=paragraphRange(s),style=headings.indexOf(fmt)<<7;
+        if(range[0]!==range[1]){
+          checkpoint(s);s.runs=styleRuns(s.body,s.runs,range,fmt);
+        }
+        s.typing=s.sel[0]===s.sel[1]?(caretStyle(s)&~headingMask)|style:null;
+        if(range[0]===range[1]){
+          const sel=s.sel,typing=s.typing;
+          s.page.focus({preventScroll:true});s.sel=sel;s.typing=typing;setRange(s);controls();return;
+        }
+      }else if(fmt==='undo'||fmt==='redo'){
+        const from=s[fmt],to=fmt==='undo'?s.redo:s.undo;
+        if(!from.length)return;
+        to.push(snapshot(s));Object.assign(s,from.pop());
+      }else if(fmt==='bullet'||fmt==='number'){
+        list(s,fmt);
+      }else if(s.sel[0]===s.sel[1]){
+        const mask=caretStyle(s);
+        s.typing=fmt==='clear'?0:color!=null?(mask&~56)|(Number(color)<<3):mask^bits[fmt];
+        s.page.focus({preventScroll:true});setRange(s);controls();return;
+      }else{
+        const runs=styleRuns(s.body,s.runs,s.sel,fmt,color);
+        if(JSON.stringify(s.runs)===JSON.stringify(runs))return;
+        checkpoint(s);s.runs=runs;
+      }
+      changed(s);
+    }
+    function state(page){
+      let s=states.get(page);
+      if(!s){
+        const row=entries[page.closest('article').dataset.row];
+        s={page,row,body:row.body,runs:normalize(row.body,row.runs),comments:row.comments||[],sel:[0,0],typing:null,undo:[],redo:[],composing:false};
+        s.saved=snapshot(s);states.set(page,s);
+      }
+      return s;
+    }
+    // A navigation shortcut only prepares an empty heading. No placeholder
+    // or extra line is written to the source until the user types.
+    function startHeading(i,style){
+      const page=pages.querySelector('article[data-row="'+i+'"] .lib-body');
+      if(!page||!headings.includes(style)||dirty())return;
+      const s=state(page);
+      pressing=false;page.focus({preventScroll:true});
+      if(!s.body.endsWith('\n')){
+        checkpoint(s);
+        s.body+='\n';
+      }
+      s.sel=[s.body.length,s.body.length];s.typing=headings.indexOf(style)<<7;
+      draw(s);controls();
+      page.lastElementChild?.scrollIntoView({block:'nearest'});
+      notify('在正文末尾输入'+level.selectedOptions[0].textContent+'，回车继续写正文。');
+    }
+    function onPage(type,fn){
+      listen(pages,type,e=>{
+        const page=e.target.closest('.lib-body');
+        if(!page)return;
+        fn(state(page),e);
+      });
+    }
+    // Browser focus changes on press, before the caret or drag selection is
+    // placed. Keep the document still until release, including a double click.
+    let pressing=false,reveal,scrollShift=0;
+    function syncToolbar(){
+      if(pressing||noteTarget||events.signal.aborted)return;
+      const focus=document.activeElement;
+      const show=!!active&&(focus===active.page||tools.contains(focus));
+      if(tools.hidden===!show)return;
+      const top=pages.scrollTop;
+      if(!show){
+        tools.hidden=true;
+        pages.scrollTop=top-scrollShift;
+        scrollShift=0;
+        return;
+      }
+      const before=pages.getBoundingClientRect().top;
+      tools.hidden=false;
+      // Keep the clicked line in view even at the bottom of the viewport.
+      const selection=window.getSelection();
+      if(selection.rangeCount&&active.page.contains(selection.anchorNode)){
+        const caret=selection.getRangeAt(0).getBoundingClientRect();
+        const visible=pages.getBoundingClientRect();
+        if(caret.height&&caret.height<=visible.height){
+          const delta=top?visible.top-before:0;
+          pages.scrollTop=top+Math.max(caret.bottom-visible.bottom,Math.min(delta,caret.top-visible.top));
+          scrollShift=pages.scrollTop-top;
+        }
+      }
+    }
+    listen(document,'pointerdown',e=>{
+      if(noteTarget&&!composerBox.contains(e.target)&&e.isPrimary){
+        const {s,index}=noteTarget;
+        if(field.value===(s.comments[index]?.[2]||''))closeNote('cancel');
+        else if(pages.contains(e.target)){
+          e.preventDefault();
+          composerBox.scrollIntoView({block:'nearest'});
+          field.focus({preventScroll:true});
+          notify('请先保存或取消右侧批注。');
+          return;
+        }
+      }
+      if(!e.isPrimary||e.target.closest('select')||(tools.hidden&&!pages.contains(e.target)))return;
+      clearTimeout(reveal);pressing=true;
+    });
+    function released(e){
+      if(!e.isPrimary||!pressing)return;
+      pressing=false;
+      reveal=setTimeout(syncToolbar,tools.hidden&&window.getSelection().isCollapsed?240:0);
+    }
+    listen(document,'pointerup',released);
+    listen(document,'pointercancel',released);
+    listen(root,'focusout',e=>{
+      if(!tools.contains(e.relatedTarget))queueMicrotask(syncToolbar);
+    });
+    onPage('focusin',s=>{active=s;remember(s);controls();syncToolbar()});
+    let notePress;
+    onPage('pointerdown',(s,e)=>{
+      notePress=e.target.closest('.fmt-comment')?{x:e.clientX,y:e.clientY}:null;
+    });
+    onPage('click',(s,e)=>{
+      const mark=e.target.closest('.fmt-comment');
+      // Clicking inside an existing selection does not always collapse it.
+      const tap=notePress&&Math.hypot(notePress.x-e.clientX,notePress.y-e.clientY)<5;
+      if(mark&&!e.metaKey&&!e.ctrlKey&&!e.shiftKey&&(tap||e.detail===0))margin.activate(s.page,Number(mark.dataset.comment));
+      notePress=null;
+    });
+    onPage('focusout',s=>{if(!s.composing&&pending.has(s)&&!failed)autosave()});
+    onPage('compositionstart',s=>{s.page.classList.remove('paper-empty');remember(s);s.composing=true;schedule(s);controls()});
+    onPage('compositionend',s=>{s.composing=false;readInput(s);s.page.classList.toggle('paper-empty',!s.body);schedule(s);controls()});
+    onPage('beforeinput',(s,e)=>{
+      if(e.isComposing||s.composing)return;
+      remember(s);
+      if(!e.cancelable)return;
+      if(e.inputType==='insertLineBreak'||e.inputType==='insertParagraph'){
+        e.preventDefault();lineBreak(s,e.inputType==='insertParagraph');
+      }else if(e.inputType==='historyUndo'||e.inputType==='historyRedo'){
+        e.preventDefault();command(e.inputType==='historyUndo'?'undo':'redo');
+      }else if(e.inputType.startsWith('format')||['insertFromPaste','insertFromDrop','deleteByDrag'].includes(e.inputType)){
+        e.preventDefault();
+      }
+    });
+    onPage('input',(s,e)=>{if(!e.isComposing)readInput(s)});
+    onPage('drop',(s,e)=>e.preventDefault());
+    onPage('paste',(s,e)=>{
+      e.preventDefault();
+      const plain=e.clipboardData?.getData('text/plain');
+      if(plain)insert(s,plain);
+    });
+    onPage('keydown',(s,e)=>{
+      if(e.isComposing||s.composing||e.keyCode===229)return;
+      // Plaintext WebKit and Chromium may report Enter and Shift+Enter as the
+      // same beforeinput type. Handle the actual key while modifiers are known.
+      if(e.key==='Enter'&&!e.metaKey&&!e.ctrlKey){
+        e.preventDefault();remember(s);lineBreak(s,!e.shiftKey&&!e.altKey);return;
+      }
+      if(!(e.metaKey||e.ctrlKey))return;
+      if(e.altKey&&/^Digit[0123]$/.test(e.code)){
+        e.preventDefault();command(headings[Number(e.code.at(-1))]);return;
+      }
+      if(e.altKey)return;
+      const key=e.key.toLowerCase();
+      const fmt=e.shiftKey?{z:'redo',m:'comment'}[key]:{b:'bold',i:'italic',u:'underline',z:'undo',y:'redo'}[key];
+      if(fmt){e.preventDefault();command(fmt)}
+      if(key==='a'){e.preventDefault();window.getSelection().selectAllChildren(s.page);remember(s);controls()}
+    });
+    listen(document,'selectionchange',()=>{
+      if(!active||active.composing||document.activeElement!==active.page)return;
+      remember(active);controls();
+    });
+    listen(tools,'mousedown',e=>{remember(active);if(!e.target.closest('select'))e.preventDefault()});
+    listen(level,'change',()=>{pressing=false;command(level.value)});
+    listen(tools,'click',e=>{
+      e.stopPropagation();
+      const button=e.target.closest('button');
+      if(button&&!button.disabled)command(button.dataset.fmt,button.dataset.fmtColor);
+    });
+    listen(issue,'click',e=>{
+      e.stopPropagation();
+      if(noteTarget){notify('请先保存或取消右侧批注。');return}
+      if(!failed||job)return;
+      const {s}=failed,key=e.target.dataset.recover;
+      if(key==='retry'){failed=null;autosave()}
+      if(key==='empty'&&allowClear&&!s.body.trim()&&confirm('确定清空这份文字和标注？')){
+        s.body='';s.runs=[];s.comments=[];s.sel=[0,0];s.clear=true;
+        draw(s,false);onEdit?.('');failed=null;autosave();
+      }
+      if(key==='locate'){s.page.focus();s.page.scrollIntoView({block:'center'})}
+      if(key==='reset'&&confirm('放弃这条资料未保存的修改？其他资料会保留。')){
+        Object.assign(s,s.saved);s.redo.length=s.undo.length=0;
+        pending.delete(s);failed=null;draw(s,false);onEdit?.(s.body);controls();indicate();autosave();
+      }
+    });
+    listen(window,'blur',()=>{pressing=false;if(pending.size&&!failed)autosave()});
+    const fields=pages.querySelectorAll('.lib-body');
+    for(const field of fields){
+      if(field.contentEditable!=='plaintext-only')field.contentEditable='true';
+      const row=entries[field.closest('article').dataset.row];
+      if(row.comments?.length)margin.render(field,row.body,row.comments);
+      field.classList.toggle('paper-empty',!field.textContent);
+      if(field.textContent.endsWith('\n'))field.append(document.createElement('br'));
+    }
+    tools.hidden=true;
+    indicate();controls();
+    return {dirty,flush,startHeading,showComment:margin.activate,
+      dispose(){clearTimeout(timer);clearTimeout(reveal);events.abort();margin.dispose()}};
+  }
+  window.deskPaper=Object.freeze({toolbar,mount,readOnly});
+})();
