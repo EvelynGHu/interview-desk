@@ -534,3 +534,16 @@ dialog.category-menu::backdrop{background:transparent}
 #lib-pages .paper-part.speaker-turn::before{inset-block:0}
 #lib-pages .speaker-label{font-weight:500}
 #lib-pages .speaker-time{font-size:.9em;color:var(--muted);font-variant-numeric:tabular-nums}
+
+/* Topic card and reversible local deletion. */
+dialog .project-item{gap:5px;min-height:48px;border-bottom:1px solid var(--line)}
+dialog .project-item .entry{flex:1;min-width:0;overflow-wrap:anywhere}
+dialog .project-item .entry svg{flex:none}
+dialog .project-item span,dialog .project-confirm{overflow-wrap:anywhere}
+dialog .project-tools{padding-top:14px}
+dialog .project-danger{color:#ab3e31}
+dialog .project-item .project-danger{color:var(--muted)}
+dialog .project-danger:hover{background:#d04a3214;color:#ab3e31}
+dialog .project-confirm{font-weight:650;margin:8px 0}
+dialog .project-confirm~.hint{margin-top:8px}
+dialog .project-remove,dialog .project-remove:hover{background:#ab3e31;color:white}

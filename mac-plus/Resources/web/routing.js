@@ -1,17 +1,23 @@
 (() => {
  'use strict';
  const domestic=['deepseek','kimi','doubao','qwen'];
- const engines=[...domestic,'codex','claude'];
+ const webEngines=['codex','claude'];
+ const engines=[...domestic,...webEngines];
+ const canSearch=provider=>webEngines.includes(provider);
  const labels={deepseek:'DeepSeek',kimi:'Kimi',doubao:'豆包',qwen:'通义千问',codex:'GPT（Codex）',claude:'Claude Code'};
  const portals={deepseek:'https://platform.deepseek.com/api_keys',kimi:'https://platform.kimi.com/console/api-keys',
    doubao:'https://console.volcengine.com/ark/region:ark+cn-beijing/apiKey',qwen:'https://bailian.console.aliyun.com/'};
  const defaults={manual:false,rank:'auto',draft:'auto',outline:'codex',chat:'codex',recording:'codex'};
- const tasks={rank:'候选人初筛',draft:'公开资料与邀约',outline:'访纲与改稿',chat:'追问与资料分析',recording:'转写稿整理'};
+ const tasks={rank:'找人和候选人初筛',draft:'公开资料与邀约',outline:'访纲与改稿',chat:'追问与资料分析',recording:'转写稿整理'};
  let prefs={...defaults,manual:true};
  const keys=new Map();
  const manual=()=>prefs.manual;
  const isDomestic=provider=>domestic.includes(provider);
- const preferred=k=>prefs[k]==='auto'?(keys.get('deepseek')?.configured?'deepseek':'codex'):prefs[k];
+ const preferred=k=>{
+   // Automatic ranking can use DeepSeek, but web searches need a web-capable provider.
+   if(k==='leads')return prefs.rank==='auto'?'codex':prefs.rank;
+   return prefs[k]==='auto'?(keys.get('deepseek')?.configured?'deepseek':'codex'):prefs[k];
+ };
  const btn=(action,label,style='lite',disabled=false)=>'<button type="button" data-route="'+esc(action)+'" class="'+style+'" '+(disabled?'disabled':'')+'>'+esc(label)+'</button>';
  const footer=(...items)=>'<div class="actions">'+items.join('')+'</div>';
  const notice=text=>'<p class="hint">'+esc(text)+'</p>';
@@ -66,7 +72,7 @@
        '<div class="route-subhead"><h3>任务分工</h3><select id="route-all" aria-label="统一设置五项任务的模型">'+
        '<option value="">统一设置模型…</option>'+opts(engines,'',labels)+'</select></div>'+
        '<div class="route-tasks">'+taskRows+'</div>'+
-       '<p class="route-caption">自动模式优先用已配置的 DeepSeek，否则用 Codex。联网研究和截图分析仅支持 Codex。</p>'+
+       '<p class="route-caption">自动模式优先用已配置的 DeepSeek，搜网页用 Codex。Claude Code 和 Codex 均可检索公开网页、做深度研究和分析截图。</p>'+
        '<div class="route-subhead"><h3>国内模型</h3><small>密钥仅存本机钥匙串</small></div>'+
        '<div id="route-accounts" aria-live="polite"></div>'+
        '<p class="route-caption">API 用量由个人账户承担。密钥修改即时生效，提交失败不会自动换模型。GPT 和 Claude 需在本机登录对应客户端。</p></section>';
@@ -178,7 +184,7 @@
       '<div class="route-line"><strong>小红书公开页面</strong><span>本机 Chrome</span></div>'+
       '<label>关键词或本人主页<input id="route-query" maxlength="180" value="'+esc(query)+'" placeholder="例如，AI 陪伴 独立开发"></label>'+
       notice('只把检索词或主页地址交给小红书。每次最多读取 8 位作者。')+
-      footer(manual()?'':btn('web','让 Codex 搜公开网页','btn'),btn('lookup','读取一次','main')),
+      footer(manual()?'':btn('web','搜公开网页 · Claude Code / Codex','btn'),btn('lookup','读取一次','main')),
       async(a,wait)=>{
         if(a==='web'){assist('leads');return}
         query=$('#route-query').value.trim();
@@ -288,5 +294,5 @@
    }
    lookup();
  }
- window.deskRouting={init,manual,preferred,labels,isDomestic,settings,open,preferences,runModel,safePrompt};
+ window.deskRouting={init,manual,preferred,labels,isDomestic,webEngines,canSearch,settings,open,preferences,runModel,safePrompt};
 })();

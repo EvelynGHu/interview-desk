@@ -105,12 +105,14 @@ class Phone:
         if os.path.lexists(self.base):ensure_private(self.base)
         previous=json.loads(self.base.read_bytes()) if self.base.exists() else {'rev':0,'blob':''}
         if rev<previous['rev']:raise Failure('服务器版本较早，已暂停同步，请核对备份。')
-        base=self.unwrap(previous)
+        latest=self.unwrap(previous)
+        held=self.unwrap(previous['held']) if 'held' in previous else EMPTY
+        base=snapshots.phone_base(latest,held)
         local=snapshots.capture(root)
         remoteBox=self.api('read') if previous['rev']!=rev else previous
         rev=remoteBox['rev']
         if rev<previous['rev']:raise Failure('同步版本异常。')
-        remote=base if rev==previous['rev'] else self.unwrap(remoteBox)
+        remote=latest if rev==previous['rev'] else self.unwrap(remoteBox)
         out=dict(ok=True,devices=head['devices'],rev=rev,changed=False)
         token=hashlib.sha256(encode([local,rev,previous['rev']])).hexdigest()
         decision={'preferMac':'local','preferPhone':'remote'}.get(action)
@@ -119,7 +121,8 @@ class Phone:
             merged=snapshots.merge(base,local,remote,prefer=decision)
         except snapshots.Conflict:
             return dict(out,conflict=True,token=token)
-        if merged!=local or decision:
+        active,deferred=snapshots.phone_view(root,local,merged,base)
+        if active!=local or decision:
             self.backup(self.wrap(rev,local))
         if decision and remote!=local:self.backup(remoteBox)
         if merged!=remote or not rev:
@@ -129,9 +132,12 @@ class Phone:
             out['rev']=rev+1
         else:
             box=dict(rev=rev,blob=remoteBox['blob'])
-        if merged!=local:
-            snapshots.install(root,local,merged)
+        if active!=local:
+            snapshots.install(root,local,active)
             out['changed']=True
+        # A local encrypted merge baseline, never included in a server write.
+        if deferred['projects']:
+            box['held']=previous['held'] if held==deferred else self.wrap(box['rev'],deferred)
         if previous!=box:save(self.base,box)
         if action=='pair':out.update(self.pair())
         return out

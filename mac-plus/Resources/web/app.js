@@ -3,6 +3,7 @@ const $ = (s)=>document.querySelector(s);
 const esc = x=>String(x??'').replace(/[&<>"']/g,a=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[a]));
 const isManual=()=>window.deskRouting?.manual()===true;
 const icons={
+ trash:'M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7',
  controls:'M3 6h18M3 17h18M9 3v6m7 5v6',
  wave:'M3 10v4m4-8v12m5-15v18m5-14v10m4-7v4',
  chevrons:'m7 9 5-5 5 5M7 15l5 5 5-5',
@@ -524,13 +525,16 @@ function draft(){
     research:'写下公开资料或粘贴原文，把来源网址单独放一行。',channel:'记录公开主页、工作邮箱或转介人。',
     interview:isManual()?'在这里写采访记录，或从「转写稿」追加已有文字。':'在这里写采访记录，或从「录音转写/整理」追加转写稿或整理稿。',private:'记下需要核实的线索和下次要问的问题。'
   };
+  // The four shared documents show their comments in the library only.
+  // Keep the anchors in the editor state so edits here still move them.
+  const paint=(row,body,runs,comments)=>bodyText(row,body,runs,'',internal?[]:comments);
   const container=$('#draft');
   container.innerHTML=`${internal?profileSwitcher(mode):''}
     ${locked?'':window.deskPaper.toolbar}
     <div class="paper-pages" ${internal?'id="bio"':''}>
       <article data-row="0"><p class="lib-body${mode==='interview'?' interviewnote':''}" role="textbox" aria-multiline="true"
         aria-label="${esc(label)}正文" data-placeholder="${esc(locked?'本轮已停止联系。':hints[mode])}"
-        contenteditable="${locked?'false':'plaintext-only'}" aria-readonly="${locked}" spellcheck="false" autocorrect="off">${bodyText(row,text,row.runs)}</p></article>
+        contenteditable="${locked?'false':'plaintext-only'}" aria-readonly="${locked}" spellcheck="false" autocorrect="off">${paint(row,text,row.runs,row.comments)}</p></article>
     </div>
     <div class="paper-info"><small id="length"></small><div id="under"></div>${locked?'<small>已归档</small>':''}</div>`;
   $('#bar').innerHTML=mode==='invite'&&window.deskXHS?deskXHS.bar(p):locked||mode==='private'||mode==='interview'||isManual()&&internal?'':`<div class="bar">
@@ -547,7 +551,7 @@ function draft(){
   }
   info(text);
   if(locked){
-    if(row.comments?.length)draftEditor=window.deskPaper.readOnly(container,row);
+    if(!internal&&row.comments?.length)draftEditor=window.deskPaper.readOnly(container,row);
     return;
   }
   container.querySelector('.paper-info').append(container.querySelector('#lib-save'));
@@ -571,7 +575,7 @@ function draft(){
     context();list();
   }
   draftEditor=window.deskPaper.mount({root:container,entries:[row],save:persist,onEdit:info,allowClear:true,
-    paint:(row,body,runs,comments)=>bodyText(row,body,runs,'',comments)});
+    paint,showComments:!internal});
 }
 function timeline(p,all=false){
   const records=p.history.slice().reverse();
@@ -641,9 +645,60 @@ const area=(label,name,body='',rows=4,place='')=>`<label>${esc(label)}<textarea 
 const opts=(arr,sel='',labels={})=>arr.map(v=>`<option value="${esc(v)}" ${v===sel?'selected':''}>${esc(Object.hasOwn(labels,v)?labels[v]:v)}</option>`).join('');
 const select=(label,name,items,sel='',labels={})=>`<label>${esc(label)}<select name="${name}">${opts(items,sel,labels)}</select></label>`;
 function openBrief(){
-  popup('选题卡',`<div class="hint">在本机编辑报道方向和已有材料。保留文档链接，方便从左侧打开。</div>${area('选题与证据','card',data.card,14)}${data.links.map(l=>doc(l.label,l.url)).join('')}`,'保存选题卡',async f=>{
-    adopt(await write({op:'brief',card:f.card}),who,tab);notify('选题卡已保存');
-  },true);
+  const raw=data.card||'',name=data.project;
+  const first=raw.match(/^# +([^\r\n]+)(?:\r?\n(?:\r?\n)?)?/);
+  const initial=first?first[1].trim():data.title||name;
+  const content=raw.slice(first?.[0].length||0).trimEnd();
+  popup('编辑选题卡',`<label>选题标题<input name="title" required maxlength="100" value="${esc(initial)}"></label>
+    <p class="hint">本机短名「${esc(name)}」保留不变，受访者和资料仍归在同一选题下。</p>
+    ${area('选题与证据','card',content,11,'记录报道方向、待核实的问题和资料链接')}
+    ${data.links.map(l=>doc(l.label,l.url)).join('')}`,'保存选题卡',async f=>{
+      const title=f.title.trim();
+      if(!title)throw Error('请填写选题标题。');
+      if(title===initial&&f.card===content)return;
+      const card='# '+title+(f.card.trim()?'\n\n'+f.card.trimEnd():'');
+      if([...card].length>50000)throw Error('标题和正文合计最多 5 万字。');
+      adopt(await write({op:'brief',card}),who,tab);notify('选题卡已保存');
+    },true);
+  modal.querySelector('.actions').insertAdjacentHTML('afterbegin',
+    b('trash-project','删除选题','trash','btn project-danger')+'<div class="fill"></div>');
+}
+function openProjects(){
+  popup('切换选题',data.projects.map((name,n)=>
+    '<div class="row project-item">'+b('proj-'+n,name,data.project===name?'check':'story','entry')+
+      b('edit-project-'+n,'','edit','icon','编辑选题「'+name+'」')+
+      b('delete-project-'+n,'','trash','icon project-danger','删除选题「'+name+'」')+'</div>'
+    ).join('')+'<div class="row project-tools">'+b('new','新选题','plus','btn')+
+      '<div class="fill"></div>'+b('deleted-projects','最近删除','restore','btn')+'</div>');
+}
+async function showDeleted(){
+  const result=await request({op:'deletedProjects'});
+  popup('最近删除',result.deleted.length?
+    '<p class="hint">恢复后会打开原选题。找人和盯回复保持关闭。</p>'+
+    result.deleted.map(item=>`<div class="row project-item"><span class="fill">${esc(item.project)}</span>
+      <button type="button" class="lite" data-do="restore-project" data-project="${esc(item.project)}" data-rev="${esc(item.rev)}">恢复</button></div>`).join(''):
+    '<p class="hint">没有已删除的选题。</p>');
+}
+function confirmProjectTrash(d){
+  if(pendingAI||window.conversationRunning?.())throw Error('请等待当前任务结束，再删除选题。');
+  if(modal.dataset.change==='1'){
+    if(!confirm('放弃选题卡里尚未保存的编辑，继续查看删除确认？'))return;
+  }
+  const {project,rev,title,people}=d;
+  popup('删除选题？',`<p class="project-confirm">${esc(title||project)}</p>
+    <p class="hint">${title&&title!==project?'本机短名「'+esc(project)+'」。':''}选题卡、${people.length} 位联系人、采访资料和进度将一起移入本机「最近删除」，可随时恢复。</p>
+    <p class="hint">本机找人和盯回复会关闭。其他设备和云端的副本会保留，外部定时任务需单独管理。</p>`,
+    '移到最近删除',async()=>{
+      await request({op:'trashProject',project,rev});
+      deskAssists.forget(project);
+      const keep=data.project!==project;
+      const next=await request({op:'state',project:keep?data.project:''});
+      adopt(next,keep?who:'',keep?tab:'');
+      notify('已移到「最近删除」，可从左上角选题菜单恢复。',4600);
+    });
+  modal.querySelector('[type=submit]').classList.add('project-remove');
+  modal.querySelector('.actions [data-do=cancel]').focus();
+  signal();
 }
 function openNew(){
   popup('新选题',field('选题短名','name','例如，年轻人的宠物保险',true,60)+area('核心问题','question','',3,'这篇报道最想弄清楚什么？')+field('媒体、篇幅或交稿时间','meta','可稍后补充'),'建立选题',async f=>{
@@ -733,11 +788,12 @@ async function action(a,el){
   if(a==='cancel'){dismiss();return}
   if(a==='stopAsk'){cancelAsk();return}
   if(a==='askNow'){askNow().catch(problem);return}
+  if(a==='watch-thread'){await request({op:'openChrome',url:el.dataset.thread});return}
   if(el.dataset.url){await request({op:'open',url:el.dataset.url});return}
   await saveEdit();signal();
   if(a==='toggle'){const g=el.dataset.fold;if(g==='closed')expanded=!expanded;else if(collapsed.has(g))collapsed.delete(g);else collapsed.add(g);list();return}
   if(a==='mark')closeRosterMenu();
-  if(['assist-start','assist-find','assist-watch','assist-retry'].includes(a))return deskAssists.act(a);
+  if(['assist-start','assist-find','assist-watch','assist-retry','assist-inbox','watch-once','watch-analyze','watch-submit'].includes(a))return deskAssists.act(a);
   if(a==='recordings')return window.openRecordings();
   if(a==='ai-routes')return deskRouting.settings();
   if(a==='library'||a.startsWith('lib-')){library.act(a,el);return}
@@ -751,13 +807,29 @@ async function action(a,el){
   if(a==='xhs-view'||a==='xhs-review'||a==='xhs-bind'||a==='xhs-probe')return deskXHS.open(a);
   if(plusAction(a))return;
   if(a.startsWith('quick-')){record(a.slice(6));return}
+  if(a.startsWith('edit-project-')||a.startsWith('delete-project-')){
+    const name=data.projects[Number(a.split('-').at(-1))];
+    if(!name)throw Error('请重新选择要编辑的选题。');
+    const d=name===data.project?data:await request({op:'state',project:name});
+    if(a.startsWith('delete-'))confirmProjectTrash(d);
+    else{if(d!==data)adopt(d);openBrief()}
+    return;
+  }
   if(a.startsWith('proj-')){
     const idx=Number(a.slice(5)),d=await request({op:'state',project:data.projects[idx]});
     dismiss(true);search='';expanded=false;adopt(d);return;
   }
   switch(a){
     case 'refresh':await reload(data?.project||'');signal();notify('已读取最新记录');break;
-    case 'switch':popup('切换选题',data.projects.map((name,n)=>b('proj-'+n,name,data.project===name?'check':'story','entry')).join('')+b('new','新选题','plus','entry'));break;
+    case 'switch':openProjects();break;
+    case 'deleted-projects':await showDeleted();break;
+    case 'trash-project':confirmProjectTrash(data);break;
+    case 'restore-project':{
+      const {project,rev}=el.dataset;
+      await request({op:'restoreProject',project,rev});
+      const next=await request({op:'state',project});
+      dismiss(true);adopt(next);notify('选题和资料已恢复');break;
+    }
     case 'new':openNew();break;
     case 'brief':openBrief();break;
     case 'add':openAdd();break;

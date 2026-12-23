@@ -501,7 +501,7 @@ from watch_config import watch_schedule
 def assist_settings(folder, changes=None):
     """Local, per-project preferences, intentionally outside the synchronized drafts."""
     changes = changes or {}
-    require(set(changes) <= {"find", "watch"} and all(type(v) is bool for v in changes.values()),
+    require(set(changes) <= {"find", "watch", "localWatch"} and all(type(v) is bool for v in changes.values()),
             "请使用开关设置找人或盯回复。")
     directory = Path.home() / "Library/Application Support/InterviewDeskPlus/Assist"
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -513,6 +513,7 @@ def assist_settings(folder, changes=None):
     manual = ai_routes({"op": "aiRoutes"})["manual"]
     with project_lock(directory, write=bool(changes)):
         scheduled, until = watch_schedule(folder.name)
+        require(not changes.get("localWatch") or not (manual or scheduled), "请先关闭纯手动模式或核对已有定时任务。")
         require(not changes.get("watch") or scheduled, "该选题没有有效的盯回复任务。")
         try:
             info = path.lstat()
@@ -525,12 +526,13 @@ def assist_settings(folder, changes=None):
                 prefs = json.loads(path.read_text(encoding="utf-8"))
             except (ValueError, RecursionError):
                 raise ValueError(error) from None
-            require(isinstance(prefs, dict) and set(prefs) == {"find", "watch"}
+            require(isinstance(prefs, dict) and set(prefs) in ({"find", "watch"}, {"find", "watch", "localWatch"})
                     and all(type(v) is bool for v in prefs.values()), error)
         if changes:
             prefs.update(changes)
             save(path, prefs)  # desk.save writes a private temporary file, fsyncs and replaces.
         return dict(ok=True, project=folder.name, find=prefs["find"],
+                    localWatch=not manual and not scheduled and prefs.get("localWatch", False),
                     watch=not manual and scheduled and prefs["watch"], scheduled=scheduled, until=until)
 
 
@@ -547,7 +549,12 @@ def _xhs_watch_once(folder, req):
     """Read one eligible thread. Never take a message body or dispatch authorization."""
     import time
     import xhs_transport
-    require(set(req) <= {"op", "project", "id", "thread", "rev"}, "仅接受已绑定的原会话。")
+    local = req.get("op") == "xhsLocalCheck"
+    fields = {"op", "project", "id", "thread", "rev"}
+    if local:
+        require(set(req) == fields | {"mode"} and req["mode"] in ("once", "hourly"), "请确认本次检查方式。")
+    else:
+        require(set(req) <= fields, "仅接受已绑定的原会话。")
     pid = text(req, "id", required=True)
     with project_lock(folder, write=False):
         log, docs, _, rev = read(folder)
@@ -565,7 +572,12 @@ def _xhs_watch_once(folder, req):
         nickname = aliases[0].strip() if len(aliases) == 1 else p["name"]
         # Minimize what reaches the extension. A short or unmatched anchor cannot imply quiet.
         anchor = body.strip()[:96] if isinstance(body, str) else ""
-    require(assist_settings(folder)["watch"], "此选题已暂停或未启用盯回复。")
+        if local:
+            require(not ai_routes({"op":"aiRoutes"})["manual"], "纯手动模式已暂停检查。")
+            if req["mode"] == "hourly":
+                require(assist_settings(folder)["localWatch"], "已暂停本机检查。")
+        else:
+            require(assist_settings(folder)["watch"], "此选题已暂停或未启用盯回复。")
     if len("".join(anchor.split())) < 12 or not nickname.strip():
         return dict(ok=True, code="review")
     try:
@@ -838,35 +850,103 @@ def public_lookup(folder, req):
     return dict(ok=True,items=out)
 
 
+def project_names(root):
+    return sorted(p.name for p in root.iterdir() if not p.name.startswith(".") and not p.is_symlink()
+                  and p.is_dir() and ((p / LOG).is_file() or (p / CARD).is_file())) if root.is_dir() else []
+
+
+def project_bin(root):
+    folder = root / ".最近删除"
+    if os.path.lexists(folder):
+        info = folder.lstat()
+        require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid() and not info.st_mode & 0o077,
+                "请检查本机「最近删除」目录及其权限。")
+    return folder
+
+
+def deleted_version(folder):
+    # Listing the bin never needs to read a deleted interview. Include the
+    # directory change time so a later deletion gets a fresh restore token.
+    stamps = [folder.name]
+    for path in (folder, folder / LOG, folder / TEXT, folder / CARD):
+        if not os.path.lexists(path):
+            stamps.append(None)
+            continue
+        meta = path.lstat()
+        require(stat.S_ISDIR(meta.st_mode) if path == folder else stat.S_ISREG(meta.st_mode),
+                "选题文件类型异常，请检查原目录。")
+        stamps.append((meta.st_dev, meta.st_ino, meta.st_size, meta.st_mtime_ns, meta.st_ctime_ns))
+    return hashlib.sha256(repr(stamps).encode()).hexdigest()
+
+
+def project_trash(root, req):
+    require(req["op"] in ("deletedProjects", "trashProject", "restoreProject"), "请核对选题操作。")
+    listing = req["op"] == "deletedProjects"
+    if not root.is_dir():
+        require(listing, "没有找到该选题，请刷新列表。")
+        return dict(ok=True, deleted=[])
+    # Match the root -> project lock order used by device sync. Both moves
+    # stay on one volume and preserve drafts, history and auxiliary files.
+    with project_lock(root, write=not listing):
+        trash = project_bin(root)
+        if listing:
+            return dict(ok=True, deleted=[dict(project=name, rev=deleted_version(child(trash, name)))
+                                          for name in project_names(trash)])
+        name = text(req, "project", 100, True)
+        require(req["project"] == name and set(req) == {"op", "project", "rev"}, "请明确选择要操作的选题。")
+        removing = req["op"] == "trashProject"
+        active, deleted = child(root, name), child(trash, name)
+        source, target = (active, deleted) if removing else (deleted, active)
+        require(name in project_names(source.parent), "选题列表已变化，请刷新后再试。")
+        with project_lock(source, write=True):
+            require(not os.path.lexists(target), "已有同名选题，未覆盖任何内容。")
+            revision = read(source)[3] if removing else deleted_version(source)
+            require(req["rev"] == revision, "选题已有更新，请刷新后重新确认。")
+            if removing:
+                trash.mkdir(mode=0o700, exist_ok=True)
+                assist_settings(active, dict(find=False, watch=False, localWatch=False))
+            source.rename(target)
+            return dict(ok=True)
+
+
 def run(root, req):
     require(isinstance(req,dict), "请输入一项操作")
     op = text(req, "op") or "plan"
     if op=="xhsStatus":return xhs_status()
     if op=="aiRoutes":return ai_routes(req)
-    require(op in EDIT + HISTORY + ("state", "plan", "xhsInbox", "xhsCatalog", "xhsDispatch", "xhsProbe", "assistSettings", "xhsWatchCheck", "publicSearch", "publicProfile"), "不支持此操作，采访台不代发消息")
+    if op in ("deletedProjects", "trashProject", "restoreProject"):
+        require(not root.expanduser().is_symlink(), "请检查采访工作目录。")
+        return project_trash(root.expanduser().resolve(), req)
+    require(op in EDIT + HISTORY + ("state", "plan", "xhsInbox", "xhsCatalog", "xhsDispatch", "xhsProbe", "assistSettings", "xhsWatchCheck", "xhsLocalCheck", "publicSearch", "publicProfile"), "不支持此操作，采访台不代发消息")
     root = root.expanduser().resolve()
     if op == "new":
         root.mkdir(mode=0o700, parents=True, exist_ok=True)
-    projects = sorted(p.name for p in root.iterdir() if not p.is_symlink() and p.is_dir()
-                      and not p.name.startswith(".") and ((p / LOG).is_file() or (p / CARD).is_file())) if root.is_dir() else []
+    projects = project_names(root)
     name = text(req,"project",100) or (projects[0] if projects and op != "new" else "")
     if not name and op in ("plan","state"):
         return dict(ok=True,projects=projects,project="",people=[],rev="",card="",links=[],categories=[],sticky="")
     folder = child(root, name)
     if op == "new":
         card = text(req,"card",50000) or "# " + name
-        require(not folder.exists(), "已有同名选题，请换一个短名")
-        folder.mkdir(mode=0o700)
-        (folder/CARD).write_text(card + "\n", encoding="utf-8")
-        projects.append(name)
+        with project_lock(root, write=True):
+            require(not os.path.lexists(folder), "已有同名选题，请换一个短名")
+            require(not os.path.lexists(project_bin(root) / name), "同名选题仍在「最近删除」中，请恢复或更换短名。")
+            folder.mkdir(mode=0o700)
+            (folder/CARD).write_text(card + "\n", encoding="utf-8")
+            projects.append(name)
     require(folder.is_dir() and name in projects, "没有找到该选题，请刷新列表")
     if op in ("publicSearch","publicProfile"):
         require(req.get("project")==name,"请指定选题。")
         return public_lookup(folder,req)
-    if op in ("assistSettings", "xhsWatchCheck"):
+    if op in ("assistSettings", "xhsWatchCheck", "xhsLocalCheck"):
         require(req.get("project") == name, "请指定选题。")
         if op == "assistSettings":
-            return assist_settings(folder, {k:v for k,v in req.items() if k not in ("op","project","rev")})
+            with project_lock(folder, write=False):
+                require(folder.is_dir(), "选题已变化，请刷新列表。")
+                return assist_settings(folder, {k:v for k,v in req.items() if k not in ("op","project","rev")})
+        # A check in the open app has a 30s bridge deadline. Do not retry it silently.
+        if op == "xhsLocalCheck":
+            return _xhs_watch_once(folder, req)
         return xhs_watch_check(folder, req)
     if op=="xhsProbe":
         import time,xhs_transport

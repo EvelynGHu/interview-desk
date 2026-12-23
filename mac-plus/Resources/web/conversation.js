@@ -11,7 +11,8 @@
   const analysisPrompt='请逐项梳理证据和来源、矛盾或待核实的细节、可继续追问的问题。';
   const question=s=>s.draft.trim()||(s.task==='analysis'?analysisPrompt:'');
   const history=s=>s.history?s.turns.slice(s.since).slice(-4):[];
-  const webAllowed=s=>s.provider==='codex'&&s.task==='chat';
+  const webAllowed=s=>s.task==='chat'&&deskRouting.canSearch(s.provider);
+  const needsPreview=s=>domestic(s.provider)||s.search;
   const prompts = [
     ['和选题有什么关联？','这位受访者和选题有什么关联？哪些判断有资料支持，哪些还需核实？'],
     ['值得追问什么？','根据已有资料，列出最值得问这位受访者的三个问题，分别说明想核实什么。'],
@@ -134,7 +135,7 @@
     $('#chat-task').value=s.task;
     $('#chat-task').disabled=active;
     input.placeholder=s.task==='analysis'?'粘贴文字，或直接分析附带的公开资料…':'输入问题或粘贴补充资料…';
-    $('#chat-submit').innerHTML=ic('next',14)+(domestic(s.provider)?'预览并提交':s.task==='analysis'?'分析资料':'向 AI 提问');
+    $('#chat-submit').innerHTML=ic('next',14)+(needsPreview(s)?'预览并提交':s.task==='analysis'?'分析资料':'向 AI 提问');
     $('#chat-search').disabled=active||!webAllowed(s);
     $('#chat-search').checked=s.search;
     $('#chat-provider').value=s.provider;
@@ -154,8 +155,8 @@
     if(manual())return;
     if(window.conversationRunning()||pendingAI) throw Error('请先等当前请求完成，或先停止它。');
     if(!s.draft.trim()&&!(s.task==='analysis'&&s.material&&p.drafts.research?.trim())) throw Error('请先输入问题或需要整理的材料。');
-    if(s.search&&!webAllowed(s))throw Error('联网检索只支持 Codex 的快速问答。');
-    if(domestic(s.provider)&&!approved)return preview(s,p,true);
+    if(s.search&&!webAllowed(s))throw Error('网页检索请使用 Claude Code 或 Codex 的快速问答。');
+    if(needsPreview(s)&&!approved)return preview(s,p,true);
     const job=running={session:s}, rev=data.rev, project=data.project;
     const inputText=question(s),provider=s.provider,task=s.task;
     const req={op:'ask',provider,prompt:packet(s,p),search:s.search};
@@ -195,7 +196,7 @@
         s.deep=false;s.focus=true;
         page(s,p);signal();
         if(research.pages.length)notify('截图留在深度研究中，快速问答只使用文字。');
-      });
+      },s.provider);
       return;
     }
     $('#draft').innerHTML=`<div id="chat-history-tools" class="chat-head" hidden><span>仅本窗口</span><button id="chat-clear" type="button">清空对话</button></div>
@@ -206,8 +207,8 @@
       <div class="chat-actions">
         <select id="chat-provider" aria-label="选择助手">${opts(Object.keys(engines()),s.provider,engines())}</select>
         <select id="chat-task" aria-label="问答任务"><option value="chat">快速问答</option><option value="analysis">资料分析</option></select>
-        <label title="仅 Codex 的快速问答可用"><input type="checkbox" id="chat-search">检索网页</label>
-        <button type="button" id="chat-to-deep" class="mode-switch" title="联网检索与截图分析仅支持 Codex">${ic('spark',15)}深度研究 · Codex</button>
+        <label title="Claude Code 和 Codex 的快速问答可用"><input type="checkbox" id="chat-search">检索网页</label>
+        <button type="button" id="chat-to-deep" class="mode-switch" title="可用 Claude Code 或 Codex 检索网页、分析截图">${ic('spark',15)}深度研究</button>
       </div>
       <div class="chat-footer">
         <div class="chat-scope"><span id="chat-scope"></span><button type="button" id="chat-preview">查看提交内容</button></div>
@@ -228,7 +229,7 @@
       if(!webAllowed(s))s.search=s.autoSearch=false;
       paint(s,p);
     };
-    $('#chat-search').onchange=e=>{s.search=e.target.checked;s.autoSearch=false};
+    $('#chat-search').onchange=e=>{s.search=e.target.checked;s.autoSearch=false;paint(s,p)};
     function handle(e) {
       const button=e.target.closest('button');
       if(!button||button.dataset.url||button.disabled)return;
@@ -285,7 +286,7 @@
     }
     if(tab==='chat'){page(s,p);return}
     $('#context .action').insertAdjacentHTML('afterend',`<section class="chat-mini">
-      <h3>${ic('spark')}追问 AI <button type="button" id="research-now" title="联网检索与截图分析仅支持 Codex">深度研究 · Codex ${ic('arrow',13)}</button></h3>
+      <h3>${ic('spark')}追问 AI <button type="button" id="research-now" title="可用 Claude Code 或 Codex 检索网页、分析截图">深度研究 ${ic('arrow',13)}</button></h3>
       <div><input id="chat-short" aria-label="打开追问 AI" autocomplete="off" placeholder="${running?.session===s?'正在整理回答…':s.turns.length?'继续上次对话…':'和选题有什么关联？'}">${ic('arrow',15)}</div>
     </section>`);
     const shortcut=$('#research-now');

@@ -357,16 +357,17 @@
     });
     return {dirty:()=>false,flush:async()=>{},dispose:margin.dispose};
   }
-  function mount({root,entries,paint,paintPart,save,onEdit,allowClear=false}){
+  function mount({root,entries,paint,paintPart,save,onEdit,allowClear=false,showComments=true}){
     const tools=root.querySelector('#lib-tools'),issue=root.querySelector('#lib-issue');
     const pages=root.querySelector('#lib-pages,.paper-pages'),status=root.querySelector('#lib-save');
     const level=tools.querySelector('#paper-level'),composerBox=root.querySelector('#paper-comment');
     const field=composerBox.querySelector('textarea'),submit=composerBox.querySelector('[data-note=save]');
+    if(!showComments)tools.querySelector('[data-fmt="comment"]').remove();
     const buttons=Array.from(tools.querySelectorAll('button'));
     const events=new AbortController(),listen=(el,key,fn)=>el.addEventListener(key,fn,{signal:events.signal});
     const states=new Map(),pending=new Set();
     let active,job,timer,failed,noteTarget;
-    const margin=mountMargins(pages,(page,index)=>editNote(state(page),index));
+    const margin=showComments?mountMargins(pages,(page,index)=>editNote(state(page),index)):null;
     const dirty=()=>!!(pending.size||job||noteTarget);
     function controls(){
       const s=active;
@@ -453,7 +454,7 @@
       else s.page.innerHTML=html;
       s.page.classList.toggle('paper-empty',!s.body);
       if(!s.body||s.body.endsWith('\n')&&!segmented(s.page))s.page.append(document.createElement('br'));
-      margin.render(s.page,s.body,s.comments);
+      margin?.render(s.page,s.body,s.comments);
       if(!focus)return;
       const {sel,typing}=s;
       s.page.focus({preventScroll:true});
@@ -488,10 +489,10 @@
         oldText:before.slice(start,stop-delta),speaker:part.classList.contains('speaker-turn')});
       if(html==null)return false;
       if(markup(part.innerHTML)===html){
-        margin.shift(s.page,s.body,s.comments);
+        margin?.shift(s.page,s.body,s.comments);
       }else{
         part.innerHTML=html;
-        margin.render(s.page,s.body,s.comments);
+        margin?.render(s.page,s.body,s.comments);
         if(document.activeElement===s.page)setRange(s);
       }
       return true;
@@ -547,7 +548,7 @@
       s.sel=caret;changed(s,restoreBreak?null:change);
     }
     function editNote(s,index){
-      if(noteTarget||s.composing)return;
+      if(!margin||noteTarget||s.composing)return;
       let [left,right]=s.sel;
       if(index==null){
         index=s.comments.findIndex(([a,b])=>a<=left&&right<=b&&(left!==right||left<b));
@@ -744,7 +745,7 @@
       const mark=e.target.closest('.fmt-comment');
       // Clicking inside an existing selection does not always collapse it.
       const tap=notePress&&Math.hypot(notePress.x-e.clientX,notePress.y-e.clientY)<5;
-      if(mark&&!e.metaKey&&!e.ctrlKey&&!e.shiftKey&&(tap||e.detail===0))margin.activate(s.page,Number(mark.dataset.comment));
+      if(margin&&mark&&!e.metaKey&&!e.ctrlKey&&!e.shiftKey&&(tap||e.detail===0))margin.activate(s.page,Number(mark.dataset.comment));
       notePress=null;
     });
     onPage('focusout',s=>{if(!s.composing&&pending.has(s)&&!failed)autosave()});
@@ -842,14 +843,14 @@
     for(const field of fields){
       if(field.contentEditable!=='plaintext-only')field.contentEditable='true';
       const row=entries[field.closest('article').dataset.row];
-      if(row.comments?.length)margin.render(field,row.body,row.comments);
+      if(row.comments?.length)margin?.render(field,row.body,row.comments);
       field.classList.toggle('paper-empty',!field.textContent);
       if(field.textContent.endsWith('\n')&&!segmented(field))field.append(document.createElement('br'));
     }
     tools.hidden=true;
     indicate();controls();
-    return {dirty,flush,startHeading,showComment:margin.activate,
-      dispose(){clearTimeout(timer);clearTimeout(reveal);events.abort();margin.dispose()}};
+    return {dirty,flush,startHeading,showComment:margin?.activate,
+      dispose(){clearTimeout(timer);clearTimeout(reveal);events.abort();margin?.dispose()}};
   }
   window.deskPaper=Object.freeze({toolbar,mount,readOnly});
 })();

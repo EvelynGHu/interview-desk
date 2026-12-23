@@ -292,6 +292,8 @@ def install(root: Path, before, after):
             if _index(current) != old:
                 raise Conflict(_STALE)
             added = sorted(new.keys() - old.keys())
+            if added and _reserved(root).intersection(map(_name, added)):
+                raise Conflict("此选题在本机「最近删除」中，请恢复后再导入。")
             if any(os.path.lexists(root / name) for name in added):
                 raise ValueError(_UNSAFE)
             for name in added:
@@ -316,3 +318,48 @@ def install(root: Path, before, after):
             _publish(changes)
     except (OSError, ValueError, RecursionError):
         raise ValueError("写入工作目录失败，请检查文件格式与权限。") from None
+
+
+def _reserved(root):
+    """Only inspect names, never the contents of a deleted project."""
+    folder = root / ".最近删除"
+    try:
+        info = folder.lstat()
+    except FileNotFoundError:
+        return set()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise ValueError(_UNSAFE)
+    return {_name(item.name) for item in folder.iterdir() if not item.name.startswith(".")}
+
+
+def phone_view(root, local, merged, base):
+    """Keep remote copies in the shared snapshot but out of the Mac workspace."""
+    root = Path(root)
+    if os.path.lexists(root):
+        with ExitStack() as stack:
+            _locked(stack, root, False)
+            hidden = _reserved(root)
+    else:
+        hidden = set()
+    if hidden.intersection(map(_name, _index(local))):
+        raise Conflict(_STALE)
+    active, held = [], []
+    original = _index(base)
+    for item in merged["projects"]:
+        name = item["project"]
+        if _name(name) not in hidden:
+            active.append(item)
+            continue
+        # Remote edits while this Mac has no active copy must not become
+        # the common ancestor. After restore, a real conflict still needs
+        # a choice, instead of an old local draft overwriting newer work.
+        prior = original.get(name, dict(project=name, card="", log=[], docs={}))
+        if prior != item:
+            held.append(prior)
+    return dict(v=1, projects=active), dict(v=1, projects=held)
+
+
+def phone_base(latest, held):
+    prior = _index(held)
+    _require(prior.keys() <= _index(latest).keys())
+    return dict(v=1, projects=[prior.get(p["project"], p) for p in latest["projects"]])

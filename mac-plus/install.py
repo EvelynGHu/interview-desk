@@ -24,7 +24,7 @@ SCRIPTS = APP / "Contents/Resources/scripts"
 HOST = "org.interviewdesk.plus"
 NATIVE = HOME / "Library/Application Support/Google/Chrome/NativeMessagingHosts" / (HOST+".json")
 EXT = "nelapkofoniocmllkjocaagffbnnienj"
-VERSION = "1.19.1"
+VERSION = "1.20.0"
 ORIGIN = "chrome-extension://" + EXT + "/"
 
 def check(yes, message):
