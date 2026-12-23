@@ -510,6 +510,7 @@ def assist_settings(folder, changes=None):
     require(stat.S_ISDIR(meta.st_mode) and meta.st_uid == os.getuid(), error)
     key = hashlib.sha256(os.fsencode(folder)).hexdigest()
     path = directory / (key + ".json")
+    manual = ai_routes({"op": "aiRoutes"})["manual"]
     with project_lock(directory, write=bool(changes)):
         scheduled, until = watch_schedule(folder.name)
         require(not changes.get("watch") or scheduled, "该选题没有有效的盯回复任务。")
@@ -530,7 +531,7 @@ def assist_settings(folder, changes=None):
             prefs.update(changes)
             save(path, prefs)  # desk.save writes a private temporary file, fsyncs and replaces.
         return dict(ok=True, project=folder.name, find=prefs["find"],
-                    watch=scheduled and prefs["watch"], scheduled=scheduled, until=until)
+                    watch=not manual and scheduled and prefs["watch"], scheduled=scheduled, until=until)
 
 
 def xhs_watch_check(folder, req):
@@ -743,25 +744,48 @@ def xhs_dispatch(folder, req):
 
 
 def ai_routes(req):
-    """Preferences live on the computer, outside all project and sync files."""
-    require(set(req) <= {"op", "rank", "draft"}, "仅支持筛选和起草设置。")
-    changes = {k:v for k,v in req.items() if k!="op"}
-    require(all(isinstance(v,str) and v in ("auto","codex","deepseek") for v in changes.values()), "请重新选择模型。")
-    directory=Path.home()/"Library/Application Support/InterviewDeskPlus/Assist"
-    directory.mkdir(mode=0o700,parents=True,exist_ok=True)
-    require(not directory.is_symlink() and directory.stat().st_uid==os.getuid(),"请核对本机助手目录。")
-    path=directory/"public-models.json"
-    with project_lock(directory,write=bool(changes)):
-        routes=dict(rank="auto",draft="auto")
+    """Local preferences only. Neither credentials nor prompts belong in this file."""
+    defaults = dict(manual=False, rank="auto", draft="auto", outline="codex",
+                    chat="codex", recording="codex")
+    providers = {"codex", "claude", "deepseek", "kimi", "doubao", "qwen"}
+
+    def valid(values):
+        if type(values) is not dict or not values.keys() <= defaults.keys():
+            return False
+        for key, value in values.items():
+            if key == "manual":
+                if type(value) is not bool:
+                    return False
+            elif not (isinstance(value, str) and
+                      (value in providers or key in ("rank", "draft") and value == "auto"
+                       or key == "recording" and value == "none")):
+                return False
+        return True
+
+    changes = {k: v for k, v in req.items() if k != "op"}
+    require(valid(changes), "请重新选择工作模式和模型。")
+    directory = Path.home()/"Library/Application Support/InterviewDeskPlus/Assist"
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    info = directory.lstat()
+    require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid(), "请核对本机助手目录。")
+    path = directory/"public-models.json"
+    error = "无法读取本机工作模式，请核对模型设置文件。"
+    with project_lock(directory, write=bool(changes)):
+        routes = defaults.copy()
         if path.exists() or path.is_symlink():
-            require(not path.is_symlink() and path.is_file() and path.stat().st_size<=256,"请核对本机模型设置。")
-            old=json.loads(path.read_text(encoding="utf-8"))
-            require(type(old) is dict and set(old)==set(routes) and all(v in ("auto","deepseek","codex") for v in old.values()),"请核对本机模型设置。")
+            info = path.lstat()
+            require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and info.st_size <= 1024, error)
+            try:
+                old = json.loads(path.read_text(encoding="utf-8"))
+            except (ValueError, RecursionError):
+                raise ValueError(error) from None
+            # Upgrade existing rank/draft preferences without rewriting on read.
+            require(valid(old) and (old.keys() == {"rank", "draft"} or old.keys() == defaults.keys()), error)
             routes.update(old)
         if changes:
             routes.update(changes)
-            save(path,routes)
-        return dict(ok=True,**routes)
+            save(path, routes)
+        return dict(ok=True, **routes)
 
 
 def public_lookup(folder, req):

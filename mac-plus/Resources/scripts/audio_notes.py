@@ -3,6 +3,7 @@ import json
 import re
 
 import assistant
+import domestic
 
 
 class NotesError(Exception):
@@ -114,10 +115,10 @@ def _render(text, part, fields):
     return "\n\n".join(out)
 
 
-def organize(transcript, provider, progress=None):
+def organize(transcript, provider, progress=None, *, access=None):
     """Send only the selected text, one call per part. Never auto-retry a paid request."""
-    if provider not in ("codex", "claude"):
-        raise NotesError("请选择 GPT（Codex）或 Claude Code。")
+    if provider not in ("codex", "claude", *domestic.PROVIDERS):
+        raise NotesError("请选择已配置的整理模型。")
     if (not isinstance(transcript, str) or not transcript.strip()
             or re.search(r"[\x00\ud800-\udfff]", transcript)):
         raise NotesError("请先提供有效的逐字稿。")
@@ -133,9 +134,12 @@ def organize(transcript, provider, progress=None):
         label = f"第 {index} / {total} 段"
         prompt = _PROMPT + f"逐字稿（{label}）开始\n" + part
         try:
-            raw = assistant.ask({"op": "ask", "provider": provider, "prompt": prompt, "search": False})
+            if provider in domestic.PROVIDERS:
+                raw = domestic.ask(provider, access, "notes", prompt)
+            else:
+                raw = assistant.ask({"op": "ask", "provider": provider, "prompt": prompt, "search": False})
             body = _render(text, part, _read(raw))
-        except (assistant.Notice, NotesError) as exc:
+        except (assistant.Notice, domestic.ServiceError, NotesError) as exc:
             raise NotesError((label + "  " if total > 1 else "") + str(exc)) from None
         except Exception:
             raise NotesError("整理未完成，请检查本机助手和网络连接。") from None

@@ -17,6 +17,12 @@
        '<button type="button" data-do="assist-'+key+'" role="switch" aria-label="'+label+'" aria-checked="'+on+'" '+
        'aria-describedby="assist-'+key+'-info" title="'+esc(title)+'" '+(disabled?'disabled':'')+'>'+
        '<i aria-hidden="true"></i><strong>'+label+'</strong><small id="assist-'+key+'-info">'+detail+'</small></button>';
+    if(isManual()){
+      clearTimeout(expiry);
+      root.innerHTML='<div>'+row('find','手动找人',find,find?'':'小红书','用 Chrome 查询公开主页，手动选择并保存。')+
+        (find?b('assist-start','搜索','search','find-once','搜索小红书公开主页'):'')+'</div>';
+      return;
+    }
     root.innerHTML='<div>'+row('find','帮我找人',find,find?'':'按需检索','开启后可以预览并确认一批公开网页检索。不会定时搜索或自动发信。')+
       (find?b('assist-start','找一批','right','find-once','预览找人要求'):'')+'</div>'+
       row('watch','盯回复',watch,scheduled?(watch?count()+' 人 · 每小时':'已暂停'):(until?'已到期':'未设任务'),
@@ -57,6 +63,7 @@
     if(!await refresh({[key]:next}))return;
     const button=$('[data-do='+action+']');
     button?.focus({preventScroll:true});
+    if(isManual()&&key==='find'){notify(next?'点击「搜索」输入关键词，查看小红书公开结果。':'已关闭手动找人。');return}
     notify(key==='find'?(next?'点击「找一批」可预览要求，确认后才检索公开网页。':'已关闭本选题的候选人检索。'):
       current.watch?watchTitle:'已暂停本选题的后续检查。已发邀约和原进度都保留。',4800);
   }

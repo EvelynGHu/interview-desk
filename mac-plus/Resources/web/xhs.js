@@ -45,10 +45,10 @@
   }
   function bar(p) {
     const open = candidate(p) && !blocked(p);
-    const assistLabel = open ? '起草邀约' : '交给 Codex';
+    const assistLabel = open ? '起草邀约' : '交给助手';
     const copy = p.stop?'':b('copy','复制邀约','copy',open?'lite':'main');
     const entry = open ? b('xhs-review','小红书约访','next','main') : '';
-    return '<div class="bar xhs-tools">'+b('assist',assistLabel,'spark','btn')+'<div class="fill"></div>'+copy+entry+'</div>';
+    return '<div class="bar xhs-tools">'+(isManual()?'':b('assist',assistLabel,'spark','btn'))+'<div class="fill"></div>'+copy+entry+'</div>';
   }
   function hint(p,text) {
     const el=$('#under');
@@ -64,7 +64,7 @@
       if(linked(p))el.textContent='已关联小红书会话，请在右侧查看原消息。';
       return;
     }
-    el.textContent=text.trim()?'点「小红书约访」预览，确认后通过 Chrome 发送。':'点「小红书约访」可先请 AI 起草，审核后再发。';
+    el.textContent=text.trim()?'点「小红书约访」预览，确认后通过 Chrome 发送。':isManual()?'写好邀约后点「小红书约访」预览。':'点「小红书约访」可先请 AI 起草，审核后再发。';
   }
   function mount(p) {
     if(!linked(p)){
@@ -137,6 +137,7 @@
     if(action!=='xhs-review'||tab!=='invite'||blocked(p))return;
     const body=p.drafts.invite || '';
     if(!body.trim()){
+      if(isManual()){notify('请先填写邀约正文。');$('#draft .lib-body')?.focus();return}
       if(window.conversationRunning?.())throw Error('请先等「追问 AI」完成，再起草邀约。');
       assist('xhs');return;
     }

@@ -45,6 +45,7 @@ final class RecordingBridge {
          kSecAttrAccount as String:"xfyun-asr-llm"]
     }
 
+    var hasActiveJob: Bool { active != nil }
     func cancel() { active?.task.cancel() }
     private func configured() -> Bool {
         var q = keyQuery
@@ -158,7 +159,7 @@ final class RecordingBridge {
         if long {
             guard active == nil else { reply(failure("还有录音正在处理，请等待完成。"),nil); return }
             guard (p["confirm"] as? NSNumber) === kCFBooleanTrue,
-                  let provider = p["provider"] as? String, ["none","codex","claude"].contains(provider)
+                  let provider = p["provider"] as? String, ["none","codex","claude"].contains(provider) || DomesticProvider(rawValue:provider) != nil
             else { reply(failure("请先确认转写及整理方式。"),nil); return }
             let engine = p["engine"] as? String
             if action == "start" && engine != "text" {
@@ -167,6 +168,12 @@ final class RecordingBridge {
                     reply(failure("文件已变化，请重新选择录音。"), nil); return
                 }
                 req["path"] = item.url.path
+            }
+            if let service = DomesticProvider(rawValue:provider) {
+                guard let cfg = service.credentials() else {
+                    reply(failure("请先配置\(service.name)密钥并允许读取钥匙串。"),nil); return
+                }
+                req["modelAccess"] = cfg
             }
             if action == "resume" || (action == "start" && engine == "xfyun") {
                 guard let credentials = readCredentials() else {

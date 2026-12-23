@@ -1,16 +1,44 @@
 (() => {
  'use strict';
- const labels={auto:'自动 · 有密钥用 DeepSeek，否则用 Codex',deepseek:'DeepSeek Flash',codex:'GPT · Codex'};
- const engines=['deepseek','codex'];
+ const domestic=['deepseek','kimi','doubao','qwen'];
+ const engines=[...domestic,'codex','claude'];
+ const labels={deepseek:'DeepSeek',kimi:'Kimi',doubao:'豆包',qwen:'通义千问',codex:'GPT（Codex）',claude:'Claude Code'};
+ const portals={deepseek:'https://platform.deepseek.com/api_keys',kimi:'https://platform.kimi.com/console/api-keys',
+   doubao:'https://console.volcengine.com/ark/region:ark+cn-beijing/apiKey',qwen:'https://bailian.console.aliyun.com/'};
+ const defaults={manual:false,rank:'auto',draft:'auto',outline:'codex',chat:'codex',recording:'codex'};
+ const tasks={rank:'候选人初筛',draft:'公开资料与邀约',outline:'访纲与改稿',chat:'追问与资料分析',recording:'转写稿整理'};
+ let prefs={...defaults,manual:true};
+ const keys=new Map();
+ const manual=()=>prefs.manual;
+ const isDomestic=provider=>domestic.includes(provider);
+ const preferred=k=>prefs[k]==='auto'?(keys.get('deepseek')?.configured?'deepseek':'codex'):prefs[k];
  const btn=(action,label,style='lite',disabled=false)=>'<button type="button" data-route="'+esc(action)+'" class="'+style+'" '+(disabled?'disabled':'')+'>'+esc(label)+'</button>';
  const footer=(...items)=>'<div class="actions">'+items.join('')+'</div>';
  const notice=text=>'<p class="hint">'+esc(text)+'</p>';
  const profile=uid=>'https://www.xiaohongshu.com/user/profile/'+uid;
- const configured=async()=> (await request({op:'modelKey',action:'status'})).configured;
+ async function readKey(provider,action='status'){
+   const result=await request({op:'modelKey',action,provider});
+   keys.set(provider,{configured:result.configured===true,model:result.model||''});
+ }
+ function adoptPrefs(values){
+   const previous=prefs;
+   prefs=Object.fromEntries(Object.keys(defaults).map(k=>[k,values[k]??defaults[k]]));
+   document.documentElement.toggleAttribute('data-manual',manual());
+   window.dispatchEvent(new CustomEvent('desk-models-changed',{detail:{previous,current:prefs}}));
+ }
+ async function init(){
+   try{
+     const values=await request({op:'aiRoutes'});
+     if(!values.manual&&(values.draft??'auto')==='auto')await readKey('deepseek').catch(()=>{});
+     adoptPrefs(values);
+   }catch{
+     adoptPrefs({...defaults,manual:true});
+     notify('暂时无法读取工作模式，已先使用纯手动模式。',6000);
+   }
+ }
  async function preferences(){
-   const prefs=await request({op:'aiRoutes'}),has=await configured();
-   const choice=k=>prefs[k]==='auto'?(has?'deepseek':'codex'):prefs[k];
-   return {prefs,has,rank:choice('rank'),draft:choice('draft')};
+   if(!manual()&&(prefs.rank==='auto'||prefs.draft==='auto'))await readKey('deepseek');
+   return {prefs,has:!!keys.get('deepseek')?.configured,rank:preferred('rank'),draft:preferred('draft')};
  }
  function interactive(root,fn){
    let handling=false;
@@ -26,32 +54,74 @@
    };
  }
  async function settings(){
-   const {prefs,has}=await preferences();
-   popup('AI 分工', '<div class="routes" id="model-panel">'+
-     '<div class="route-line"><strong>小红书检索与主页读取</strong><span>本机 Chrome</span></div>'+
-     '<div id="route-version" role="status" class="hint">正在核对扩展版本…</div>'+
-     select('候选人初筛','rank',['auto',...engines],prefs.rank,labels)+
-     select('整理公开资料和起草邀约','draft',['auto',...engines],prefs.draft,labels)+
-     '<div class="route-line"><strong>深度研究与采访策略</strong><span>Codex · 高强度</span></div>'+
-     '<div class="route-line"><strong>检查已发邀约</strong><span>本机初查 · 需要时复核</span></div>'+
-     notice('只有你确认过的内容才会交给所选模型。连接失败不会换模型重发。私信检查不使用 DeepSeek。')+
-     '<div class="key-row"></div>'+notice('密钥只保存在这台 Mac 的钥匙串。API 由你自己的账户付费，密钥设置立即生效。')+'</div>',
-     '保存分工',async f=>{await request({op:'aiRoutes',draft:f.draft,rank:f.rank});notify('已保存这台电脑的 AI 分工。')});
-   const root=$('#model-panel'),row=root.querySelector('.key-row');
-   function keyState(on){
-     row.innerHTML='<strong>'+(on?'已保存 DeepSeek 密钥':'尚未连接 DeepSeek')+'</strong><div class="fill"></div>'+
-       (on?btn('remove','移除','btn'):btn('get','申请密钥','btn'))+btn('save',on?'更换密钥':'连接密钥');
+   if(window.conversationRunning?.()||pendingAI)throw Error('请先等待当前任务完成或停止任务。');
+   const choices={...labels,auto:'自动 · DeepSeek 或 Codex',none:'只转写，不整理'};
+   const taskRows=Object.entries(tasks).map(([k,title])=>{
+     const ids=k==='rank'||k==='draft'?['auto',...engines]:k==='recording'?['none',...engines]:engines;
+     return select(title,k,ids,prefs[k],choices);
+   }).join('');
+   const toggle='<label class="mode-setting"><span><strong>纯手动模式</strong><small>隐藏助手和语音识别，保留原稿、批注和已有转写稿。</small></span>'+
+       '<input type="checkbox" role="switch" id="route-manual" '+(manual()?'checked':'')+'></label>';
+   const models='<section id="route-options" '+(manual()?'hidden':'')+'>'+
+       '<div class="route-subhead"><h3>任务分工</h3><select id="route-all" aria-label="统一设置五项任务的模型">'+
+       '<option value="">统一设置模型…</option>'+opts(engines,'',labels)+'</select></div>'+
+       '<div class="route-tasks">'+taskRows+'</div>'+
+       '<p class="route-caption">自动模式优先用已配置的 DeepSeek，否则用 Codex。联网研究和截图分析仅支持 Codex。</p>'+
+       '<div class="route-subhead"><h3>国内模型</h3><small>密钥仅存本机钥匙串</small></div>'+
+       '<div id="route-accounts" aria-live="polite"></div>'+
+       '<p class="route-caption">API 用量由个人账户承担。密钥修改即时生效，提交失败不会自动换模型。GPT 和 Claude 需在本机登录对应客户端。</p></section>';
+   const summary='<div id="route-local" '+(manual()?'':'hidden')+'><p>可以照常写访纲、手动找人、记录进展和整理资料。已设置的模型会保留，关闭纯手动模式后可以继续使用。</p>'+
+       '<p>采访台的盯回复检查也会暂停。已另行创建的外部定时任务需要单独管理。</p></div>';
+   let updating=false;
+   popup('工作模式','<div class="routes" id="model-panel">'+toggle+summary+models+'</div>','保存设置',async f=>{
+     if(updating)throw Error('请先完成密钥设置。');
+     const next={manual:toggleBox.checked};
+     if(!next.manual)for(const k of Object.keys(tasks))next[k]=f[k];
+     const result=await request({op:'aiRoutes',...next});
+     adoptPrefs({...prefs,...next,...result});
+     if(manual()&&tab==='chat')tab=person()?.stop?'research':'outline';
+     render();notify(manual()?'已开启纯手动模式':'已保存本机模型设置');
+   },true);
+   const root=$('#model-panel'),toggleBox=$('#route-manual'),accounts=$('#route-accounts');
+   modal.classList.add('mode-sheet');
+   function draw(){
+     if(!root.isConnected)return;
+     accounts.innerHTML=domestic.map(provider=>{
+       const record=keys.get(provider),set=record?.configured;
+       return '<div class="route-account" data-vendor="'+provider+'"><strong>'+labels[provider]+'</strong>'+
+         '<span class="route-model" title="'+esc(record?.model||'')+'">'+esc(record?.model||'')+'</span>'+
+         '<small class="'+(set?'ready':'')+'">'+(!record?'读取中…':record.failed?'未能读取':set?'已配置':'未配置')+'</small>'+
+         (set?btn('remove','移除','btn'):btn('get','申请','btn'))+btn('save',set?'管理':'配置','lite')+'</div>';
+     }).join('');
    }
-   keyState(has);
-   const version=$('#route-version');
-   request({op:'xhsStatus'}).then(state=>{
-     version.textContent=state.publicReader?'扩展支持读取公开主页和只读检查回复。':state.connected?
-       '请在 Chrome 的「管理扩展程序」里重新加载采访台扩展，启用新版读取功能。':'尚未连接扩展。仍可通过 Codex 检索公开网页。';
-   }).catch(()=>{version.textContent='暂时无法核对扩展版本。'});
-   interactive(root,async a=>{
-     if(a==='get')return request({op:'open',url:'https://platform.deepseek.com/api_keys'});
+   let loaded=false;
+   async function loadAccounts(){
+     if(loaded)return;
+     loaded=true;draw();
+     await Promise.all(domestic.map(async provider=>{
+       try{await readKey(provider)}catch{keys.set(provider,{failed:true})}
+     }));
+     draw();
+   }
+   toggleBox.onchange=()=>{
+     $('#route-local').hidden=!toggleBox.checked;
+     $('#route-options').hidden=toggleBox.checked;
+     if(!toggleBox.checked)loadAccounts();
+   };
+   $('#route-all').onchange=e=>{
+     const value=e.target.value;if(!value)return;
+     for(const k of Object.keys(tasks))root.querySelector('[name="'+k+'"]').value=value;
+     e.target.value='';
+   };
+   if(!manual())loadAccounts();
+   toggleBox.focus({preventScroll:true});modal.scrollTop=0;
+   interactive(root,async(a,button)=>{
+     const provider=button.closest('[data-vendor]')?.dataset.vendor;
+     if(!isDomestic(provider))return;
+     if(a==='get')return request({op:'open',url:portals[provider]});
      if(!['save','remove'].includes(a))return;
-     const v=await request({op:'modelKey',action:a});if(root.isConnected)keyState(v.configured);
+     updating=true;
+     try{await readKey(provider,a);draw()}finally{updating=false}
    });
  }
  function parse(raw){
@@ -66,8 +136,13 @@
  const safePrompt=s=>String(s||'').replace(/https?:\/\/\S+|[\w.+-]+@[\w.-]+|(?:\+?\d[\s()-]*){7,}/gi,'[已省略]').slice(0,3800);
  const runModel=async(provider,job,prompt)=>{
    if(!engines.includes(provider))throw Error('请选择模型。');
-   if(provider==='deepseek')return (await request({op:'publicAI',job,prompt,confirm:true})).body;
-   return (await request({op:'ask',provider:'codex',prompt,search:false})).body;
+   if(manual())throw Error('当前为纯手动模式。');
+   if(isDomestic(provider)){
+     if(!keys.get(provider)?.configured)await readKey(provider);
+     if(!keys.get(provider)?.configured)throw Error('请先在「工作模式」中配置'+labels[provider]+' 的 API 密钥。');
+     return (await request({op:'publicAI',provider,job,prompt,confirm:true})).body;
+   }
+   return (await request({op:'ask',provider,prompt,search:false})).body;
  };
  async function open(){
    const pref=await preferences(),project=data.project;
@@ -99,11 +174,11 @@
      return root;
    }
    function lookup(){
-     page('帮我找人 · '+project,
+     page((manual()?'手动找人 · ':'帮我找人 · ')+project,
       '<div class="route-line"><strong>小红书公开页面</strong><span>本机 Chrome</span></div>'+
-      '<label>关键词或本人主页<input id="route-query" maxlength="180" value="'+esc(query)+'" placeholder="例如，图书馆 夜间开放"></label>'+
-      notice('只把检索词或主页地址交给小红书。先在本机查看结果，再选择是否使用 AI。每次最多 8 位作者。')+
-      footer(btn('web','让 Codex 搜公开网页','btn'),btn('lookup','读取一次','main')),
+      '<label>关键词或本人主页<input id="route-query" maxlength="180" value="'+esc(query)+'" placeholder="例如，AI 陪伴 独立开发"></label>'+
+      notice('只把检索词或主页地址交给小红书。每次最多读取 8 位作者。')+
+      footer(manual()?'':btn('web','让 Codex 搜公开网页','btn'),btn('lookup','读取一次','main')),
       async(a,wait)=>{
         if(a==='web'){assist('leads');return}
         query=$('#route-query').value.trim();
@@ -130,8 +205,8 @@
    function showList(){
      const entries=records.map((x,i)=>'<div class="route-result"><div><strong>'+esc(x.name)+'</strong>'+
        (x.reason?'<p>'+esc(x.reason)+'</p>':'')+notice(x.titles.join(' · '))+'</div>'+btn('pick-'+i,'看主页')+'</div>').join('');
-     page('新线索 · '+records.length+' 位作者',notice('已按主页和昵称排除名单中的人。可以直接点开主页，也可以请 AI 按采访价值排序。')+entries+
-       footer(btn('new','换关键词','btn'),btn('rank','预览初筛内容','main')),async(a,wait)=>{
+     page('新线索 · '+records.length+' 位作者',notice('已按主页和昵称排除名单中的人。请打开主页核对身份。')+entries+
+       footer(btn('new','换关键词','btn'),manual()?'':btn('rank','预览初筛内容','main')),async(a,wait)=>{
         if(a==='new')lookup();
         else if(a==='rank')preview('rank');
         else if(a.startsWith('pick-')){
@@ -145,7 +220,7 @@
       (x.bio?notice(x.bio):notice('未读取到可用简介。'))+
       x.titles.map((t,i)=>x.links[i]?doc(t,x.links[i]):notice(t)).join('')+
       notice('笔记标题和本人自述仅供核查。请确认身份，再保存为候选人。')+
-      footer(btn('back','返回','btn'),btn('manual','手动整理'),btn('draft','预览整理和邀约','main',!x.titles.length&&!x.bio)),async a=>{
+      footer(btn('back','返回','btn'),btn('manual','手动整理'),manual()?'':btn('draft','预览整理和邀约','main',!x.titles.length&&!x.bio)),async a=>{
         if(a==='back'){if(records.length)showList();else lookup()}
         if(a==='manual')editor({});
         if(a==='draft')preview('draft');
@@ -168,7 +243,7 @@
         topic=modal.querySelector('[name=route-context]').value.trim().slice(0,1000);
         if(ranking)rank=provider;else draft=provider;
         if(a==='back'){if(ranking)showList();else showProfile();return}
-        if(provider==='deepseek'&&!pref.has)throw Error('请先在「AI 分工」中连接密钥，也可以在此选择 Codex。');
+        if(manual())return;
         const prompt=packet+(topic?'\n\n记者要求\n'+topic:'');
         const answer=await wait('正在请 '+labels[provider]+' 处理这一份资料…',()=>runModel(provider,job,prompt));
         if(!answer)return;
@@ -213,5 +288,5 @@
    }
    lookup();
  }
- window.deskRouting={settings,open,preferences,runModel,safePrompt};
+ window.deskRouting={init,manual,preferred,labels,isDomestic,settings,open,preferences,runModel,safePrompt};
 })();

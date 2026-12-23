@@ -14,6 +14,7 @@ from datetime import datetime
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import assistant
 import audio_notes
+import domestic
 import harness
 import local_asr
 import xfyun
@@ -108,7 +109,16 @@ def process(path, req):
     action = req["action"]
     need(req.get("confirm") is True, "请先确认本次转写和整理的范围。")
     provider = req.get("provider")
-    need(provider in ("none", "codex", "claude"), "请选择整理方式。")
+    need(provider in ("none", "codex", "claude", *domestic.PROVIDERS), "请选择整理方式。")
+    access = req.pop("modelAccess", None)
+    if provider in domestic.PROVIDERS:
+        # Validate before uploading audio or incurring transcription charges.
+        try:
+            domestic.check_access(provider, access)
+        except domestic.ServiceError as exc:
+            raise Notice(str(exc)) from None
+    else:
+        need(access is None, "请重新确认整理模型。")
     if action == "start":
         need(not path.exists(), "本次任务已经提交，请查看原记录。")
         engine = req.get("engine")
@@ -172,7 +182,7 @@ def process(path, req):
             if action == "organize":
                 job["draft"] = text
             save(path, job, state="writing", progress="")
-            notes = audio_notes.organize(text, provider, writing)
+            notes = audio_notes.organize(text, provider, writing, access=access)
             need(notes.strip(), "没有收到整理稿，原始转写已保留。")
             job.pop("draft", None)
             save(path, job, state="ready", notes=notes, author=provider,

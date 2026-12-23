@@ -16,3 +16,44 @@
 .routes .doc span{overflow-wrap:anywhere;white-space:normal}
 .routes textarea[readonly]{font-size:13px;background:var(--side);line-height:1.6}
 @media(max-width:1080px){.listTop .route-settings svg{display:none}.listTop .route-settings{margin-right:4px;padding-inline:4px}.listTop{padding-inline:16px}}
+/* Local mode and per-task defaults. Keep the save action in reach on shorter screens. */
+dialog.mode-sheet{width:min(640px,94vw);max-height:94vh;max-height:94dvh;padding:0;overflow:hidden;scrollbar-gutter:auto}
+.mode-sheet form{max-height:93vh;max-height:93dvh;display:flex;flex-direction:column}
+.mode-sheet .heading{margin:0;padding:19px 24px 12px}
+.mode-sheet .heading,.mode-sheet .actions{flex:none}
+.mode-sheet form>.actions{padding:12px 24px 15px;margin:0;border-top:1px solid var(--line)}
+.mode-sheet #error{margin:0 24px}
+.mode-sheet #error:not(:empty){padding-block:7px}
+#model-panel{padding:0 24px 15px;overflow:auto;min-height:0;scrollbar-width:thin}
+#model-panel .mode-setting{display:flex;align-items:center;justify-content:space-between;gap:18px;background:var(--side);padding:13px 16px;margin:0;border-radius:11px;cursor:pointer}
+#model-panel .mode-setting span{margin:0}
+#model-panel .mode-setting small{display:block;line-height:1.55;margin-top:3px}
+#model-panel .mode-setting strong{font-size:15px;font-weight:630}
+#model-panel #route-manual{position:relative;flex:none;cursor:pointer;margin:0;padding:0;appearance:none;-webkit-appearance:none;width:38px;height:22px;border:0;border-radius:14px;background:var(--fade)}
+#route-manual::after{content:"";position:absolute;left:3px;top:3px;border-radius:50%;background:white;box-shadow:0 1px 3px #0002;width:16px;height:16px}
+#model-panel #route-manual:checked{background:var(--pine)}
+#route-manual:checked::after{transform:translateX(16px)}
+#model-panel .route-subhead{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:16px 0 7px}
+#model-panel h3{font-size:14px;color:var(--ink);font-weight:650;margin:0;letter-spacing:0}
+#model-panel small,#model-panel .route-caption,#route-local p{font-size:12px;line-height:1.6;color:var(--muted);font-weight:400}
+#route-local p{font-size:13px;margin:12px 2px 3px}
+#model-panel .route-caption{margin:9px 0 1px}
+#model-panel select{font-size:13px;background:var(--paper);border:1px solid var(--line);padding:6px 9px;margin:0;height:33px;min-width:0;max-width:100%;color:var(--ink);border-radius:7px}
+#model-panel #route-all{width:auto;max-width:185px;background:var(--paper);color:var(--pine);height:30px;padding-block:3px;font-weight:520}
+.route-tasks{display:grid;grid-template-columns:1fr 1fr;gap:8px 18px}
+#model-panel .route-tasks label{display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:450;margin:0;min-width:0;color:var(--muted)}
+#model-panel .route-tasks label:last-child{grid-column:1/-1}
+#route-accounts{border-block:1px solid var(--line)}
+.route-account{display:grid;align-items:center;grid-template-columns:80px minmax(0,1fr) 58px 46px 56px;gap:8px;padding:6px 0;min-height:42px}
+.route-account+.route-account{border-top:1px solid var(--line)}
+.route-account strong{font-weight:560;font-size:13px}
+.route-model{font-size:12px;color:var(--muted);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.route-account button{font-size:12px;height:29px;padding:4px 6px}
+#model-panel small.ready{color:var(--pine);font-weight:540}
+#model-panel small.ready::before{content:'';display:inline-block;width:5px;height:5px;background:currentColor;border-radius:50%;vertical-align:2px;margin-right:5px}
+:root[data-manual] #desk-assists{min-height:0}
+@media(max-width:540px){
+  .route-tasks{grid-template-columns:1fr}
+  .route-account{grid-template-columns:1fr 52px 42px 52px}
+  .route-model{grid-row:2;grid-column:1/-1}
+}

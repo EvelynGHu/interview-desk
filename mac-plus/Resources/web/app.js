@@ -1,7 +1,9 @@
 'use strict';
 const $ = (s)=>document.querySelector(s);
 const esc = x=>String(x??'').replace(/[&<>"']/g,a=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[a]));
+const isManual=()=>window.deskRouting?.manual()===true;
 const icons={
+ controls:'M3 6h18M3 17h18M9 3v6m7 5v6',
  wave:'M3 10v4m4-8v12m5-15v18m5-14v10m4-7v4',
  chevrons:'m7 9 5-5 5 5M7 15l5 5 5-5',
  library:'M4 5h3v15H4zM10 3h3v17h-3zM15.5 6l3-.7 3 13.8-3 .7z',
@@ -92,6 +94,8 @@ function problem(e){
   else notify(msg,5600);
 }
 async function request(payload){
+  if(isManual()&&['publicAI','ask','saveResearchHistory','applyResearch','browse'].includes(payload.op))
+    throw Error('请先在「工作模式」中关闭纯手动模式。');
   const res=await window.webkit.messageHandlers.desk.postMessage(payload);
   if(!res?.ok)throw new Error(res?.error||'本机未返回操作结果，请刷新进度。');
   return res;
@@ -162,6 +166,7 @@ function pick(id,prefer=''){
     rosterLast.set(scope,p.id);
   }
   tab=p?.stop?(['research','chat'].includes(prefer)?prefer:'private'):(prefer||p?.tab||'invite');
+  if(isManual()&&tab==='chat')tab='research';
   if(!prefer&&tab==='research'&&p?.label==='初访已完成')bioMode='interview';
   if(p&&rosterGroup(p)==='closed')expanded=true;
   if(p&&rosterGroup(p)!=='deferred')collapsed.delete(rosterGroup(p));
@@ -191,20 +196,20 @@ function render(){
         ${b('refresh','','refresh','icon','刷新本机记录')}
       </div>
       <div class="tool-pair" id="desk-options" role="group" aria-label="手机访问与外观">${window.deskLook?.mount()||''}</div>
-      ${data.suggestions?.length?b('inbox','建议 '+data.suggestions.length,'spark','lite'):''}
+      ${!isManual()&&data.suggestions?.length?b('inbox','建议 '+data.suggestions.length,'spark','lite'):''}
       ${data.project?b('library','资料库','library','lite'):''}
       ${data.project?`<div class="tool-pair" role="group" aria-label="选题">
         ${b('brief','选题卡','story')}${b('new','','plus','icon','新选题')}
       </div>`:b('new','新选题','plus','lite')}
     </div>`;
-  $('#names').innerHTML=`<div class="listTop"><h2>采访名单</h2><div class="fill"></div>${b('ai-routes','AI 分工','spark','route-settings')}
+  $('#names').innerHTML=`<div class="listTop"><h2>采访名单</h2><div class="fill"></div>${b('ai-routes','工作模式','controls','route-settings')}
     ${data.project?b('add','','plus','icon add','添加联系人'):''}</div>
     ${data.project?`<div id="roster-tabs" role="group" aria-label="联系人身份">
       ${Object.entries(rosterLabels).map(([scope,label])=>
         `<button type="button" data-do="roster-switch" data-scope="${scope}" aria-controls="groups">${label} <span></span></button>`).join('')}
     </div>`:''}<div class="search">${ic('search')}
     <input id="search" placeholder="搜人名、团队或渠道" type="search" value="${esc(search)}" aria-label="搜人名、团队或渠道"><div id="facets"></div></div>
-    <div id="groups"></div>${data.project?'<div id="desk-assists" role="group" aria-label="本选题助手"></div>':''}${data.links.length?`<div class="recfoot">${data.links.slice(0,3).map(l=>doc(l.label.includes('通讯录')?'约访通讯录':l.label.includes('采访准备')?'采访准备稿':l.label,l.url)).join('')}</div>`:''}`;
+    <div id="groups"></div>${data.project?'<div id="desk-assists" role="group" aria-label="选题工具"></div>':''}${data.links.length?`<div class="recfoot">${data.links.slice(0,3).map(l=>doc(l.label.includes('通讯录')?'约访通讯录':l.label.includes('采访准备')?'采访准备稿':l.label,l.url)).join('')}</div>`:''}`;
   $('#search').oninput=e=>{
     search=e.target.value;
     if(!person()){
@@ -364,13 +369,13 @@ function view(){
     }
     $('#work').innerHTML=`<div class="empty">${ic('story',34)}<h2>${data.project?'从第一位受访者开始':'为一篇稿子建个选题'}</h2>
         <p>${data.project?'加上姓名或昵称，就可以准备邀约、记录回复和整理访纲。':'每篇稿子的联系人、约访进度和工作稿分开保存。'}</p>
-        <div class="tools">${data.project?b('add','添加联系人','plus','main')+b('assist-start','帮我找人','spark','lite'):b('new','新选题','plus','main')}</div></div>`;
+        <div class="tools">${data.project?b('add','添加联系人','plus','main')+(isManual()?'':b('assist-start','帮我找人','spark','lite')):b('new','新选题','plus','main')}</div></div>`;
     return;
   }
   const activeTab=tab==='private'?'research':tab;
   $('#work').innerHTML=`<div class="hero"><div><h1>${esc(p.name)}</h1>
     <p class="role">${esc([p.role,p.via&&p.via.length<30?p.via:'',p.drafts.cat].filter(Boolean).join('　·　')||'身份待核实')}</p></div>
-    ${b('recordings','录音转写/整理','wave','btn')}
+    ${b('recordings',isManual()?'转写稿':'录音转写/整理',isManual()?'doc':'wave','btn')}
     ${b('record',p.stop?'补充记录':'记进展','plus','lite')}</div>
     <div class="tabs">${['invite','outline','research'].map(k=>`<button type="button" data-tab="${k}" class="${k===activeTab?'active':''}" aria-pressed="${k===activeTab}">${tabs[k]}</button>`).join('')}</div>
     <div id="draft"></div><div id="bar"></div>`;
@@ -488,9 +493,9 @@ function draft(){
     comments:window.deskDraftComments(p.drafts,mode)};
   const label=sectionNames[mode]||tabs[mode];
   const hints={
-    invite:'写给这位受访者的邀约，或交给 Codex 起草。',outline:'在这里写访纲。只供自己看的追问，可以记在私人笔记里。',
+    invite:isManual()?'在这里写给这位受访者的邀约。':'写给这位受访者的邀约，或交给助手起草。',outline:'在这里写访纲。只供自己看的追问，可以记在私人笔记里。',
     research:'写下公开资料或粘贴原文，把来源网址单独放一行。',channel:'记录公开主页、工作邮箱或转介人。',
-    interview:'在这里写采访记录，或从「录音转写/整理」追加转写稿或整理稿。',private:'记下需要核实的线索和下次要问的问题。'
+    interview:isManual()?'在这里写采访记录，或从「转写稿」追加已有文字。':'在这里写采访记录，或从「录音转写/整理」追加转写稿或整理稿。',private:'记下需要核实的线索和下次要问的问题。'
   };
   const container=$('#draft');
   container.innerHTML=`${internal?profileSwitcher(mode):''}
@@ -501,8 +506,8 @@ function draft(){
         contenteditable="${locked?'false':'plaintext-only'}" aria-readonly="${locked}" spellcheck="false" autocorrect="off">${bodyText(row,text,row.runs)}</p></article>
     </div>
     <div class="paper-info"><small id="length"></small><div id="under"></div>${locked?'<small>已归档</small>':''}</div>`;
-  $('#bar').innerHTML=mode==='invite'&&window.deskXHS?deskXHS.bar(p):locked||mode==='private'||mode==='interview'?'':`<div class="bar">
-    ${b('assist','交给 Codex','spark','btn')}<div class="fill"></div>
+  $('#bar').innerHTML=mode==='invite'&&window.deskXHS?deskXHS.bar(p):locked||mode==='private'||mode==='interview'||isManual()&&internal?'':`<div class="bar">
+    ${isManual()?'':b('assist','交给助手','spark','btn')}<div class="fill"></div>
     ${internal?'':b('copy',mode==='invite'?'复制邀约':'复制访纲','copy','main')}</div>`;
   function info(body){
     $('#length').textContent=[...body.replace(/\s/g,'')].length+' 字';
@@ -569,7 +574,7 @@ function context(){
     <p>${esc(prompt)}</p>${p.group==='pool'?b('channels','查看联系渠道','arrow','lite'):quick?b('quick-'+quick,names[quick],'','lite'):''}</div>
     <section class="sec"><h3>约访进度</h3><dl class="meter">${row('邀约',invite,'未登记',p.invite==='已发')}${p.phase?row('阶段',p.label,'',!p.stop):''}${!p.phase||p.reply?row('回复',p.reply,'未确认',!!p.reply&&p.reply!=='拒访'):''}${row('访纲',p.outline||(p.drafts.outline?'草稿':''),'未准备',p.outline==='已发')}${row(p.phase?'追访时间':'时间',p.time,'未约定',!!p.time)}</dl></section>
     <section class="sec timeline"><div class="row"><h3>最近记录</h3><div class="fill"></div>${b('history','全部 '+p.history.length,'right','')}</div>${timeline(p)}</section>`;
-  window.mountConversation?.(p);
+  if(!isManual())window.mountConversation?.(p);
   window.deskXHS?.mount(p);
 }
 
@@ -695,6 +700,7 @@ function record(prefer=''){
   type.onchange=change;change();
 }
 async function action(a,el){
+  if(isManual()&&(['askNow','assist','inbox','again'].includes(a)||el.dataset.tab==='chat'||a.startsWith('review-')))return;
   if(a==='appearance')return window.deskLook.open();
   if(a==='assist'&&window.conversationRunning?.()){notify('请先等待「追问 AI」的回答，或返回对话停止提问。');return}
   if(a==='cancel'){dismiss();return}
@@ -767,7 +773,7 @@ document.addEventListener('keydown',e=>{
   if(e.key.toLowerCase()==='f'&&$('#search')){e.preventDefault();$('#search').focus();$('#search').select()}
 });
 
-document.addEventListener('DOMContentLoaded',()=>reload().catch(err=>{
+document.addEventListener('DOMContentLoaded',()=>window.deskRouting.init().then(()=>reload()).catch(err=>{
   $('#work').innerHTML=`<div class="empty"><h2>暂时无法读取采访工作</h2><p>${esc(err.message)}</p>${b('refresh','重试','refresh','lite')}</div>`;
 }));
 
@@ -924,7 +930,9 @@ const library=(()=>{
     entries=window.deskLibraryEntries(data.people)
       .filter(row=>row.source!=='ai'||['research','channel'].includes(row.tab))
       .map(row=>({...row,category:categories.get(row.id)||''}));
-    const sources=[['mine','我的资料','edit'],['ai','AI 资料','spark']];
+    const sources=[['mine','我的资料','edit']];
+    if(!isManual()||entries.some(r=>sectionFor(r)==='ai'))sources.push(['ai',referenceName(),isManual()?'doc':'spark']);
+    else source='mine';
     $('#lib-sources').innerHTML=sources.map(([key,label,icon])=>
       `<button type="button" data-do="lib-source" data-source="${key}" aria-pressed="${source===key}">${ic(icon,17)}${label}</button>`
     ).join('');
@@ -951,6 +959,7 @@ const library=(()=>{
   }
   // Every leaf points to its original projected row; never merge text from two sources.
   // Legacy notes without tags stay in the reporter's section, marked as unverified.
+  const referenceName=()=>isManual()?'参考资料':'AI 资料';
   function sectionFor(row){
     if(row.source==='unknown')return ['research','channel'].includes(row.tab)?'ai':'mine';
     return row.source;
@@ -1128,7 +1137,7 @@ const library=(()=>{
     for(const i of ids)counts[entries[i].tab]=(counts[entries[i].tab]||0)+1;
     const folders=directory(ids.filter(i=>kind==='all'||entries[i].tab===kind),q,counts);
     const matched=folders.flatMap(f=>f.rows);
-    const title=selected.id?data.people.find(p=>p.id===selected.id)?.name||'受访者':selected.category!==null?catName(selected.category):mine?'我的资料':'AI 资料';
+    const title=selected.id?data.people.find(p=>p.id===selected.id)?.name||'受访者':selected.category!==null?catName(selected.category):mine?'我的资料':referenceName();
     $('#lib-heading').textContent=title;
     $('#lib-heading').title=title;
     const subtitle=[selected.tab||kind!=='all'?types[selected.tab||kind]:'',
@@ -1142,10 +1151,10 @@ const library=(()=>{
       const filtered=q||kind!=='all'||format!=='all';
       const other=entries.some(row=>source!==sectionFor(row));
       html=`<div class="empty">${ic(filtered?'search':'library',32)}
-        <h2>${filtered?'没有符合条件的资料':mine?'还没有自己的记录':'还没有 AI 资料'}</h2>
+        <h2>${filtered?'没有符合条件的资料':mine?'还没有自己的记录':'还没有'+referenceName()}</h2>
         ${!filtered&&mine?'<p>在受访者页面添加采访记录、私人笔记或资料后，就可以在这里一起查看。</p>':''}
         <div class="tools">${filtered?b('lib-clear','清除筛选','','lite'):''}
-         ${other?b('lib-other',mine?'查看 AI 资料':'查看我的资料','right','lite'):''}</div>
+         ${other?b('lib-other',mine?'查看'+referenceName():'查看我的资料','right','lite'):''}</div>
       </div>`;
     }
     unmount();
@@ -1193,7 +1202,7 @@ const library=(()=>{
       const row=entries[el.dataset.row];
       if(el.hasAttribute('data-row')&&!row)throw Error('资料已经变化，请重新打开资料库。');
       window.openGoogleDocs({project:data.project,id:row?.id||'',tab:row?row.source+'.'+row.tab:'project',
-        label:row?[row.name,types[row.tab],sectionFor(row)==='ai'?'AI 资料':'我的资料'].join(' · '):data.project,
+        label:row?[row.name,types[row.tab],sectionFor(row)==='ai'?referenceName():'我的资料'].join(' · '):data.project,
         text:row?.body||''});
       return;
     }
