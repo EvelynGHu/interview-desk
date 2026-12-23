@@ -1,5 +1,7 @@
 # 给 Codex 的采访台安装手册
 
+> **© 2026 EvelynGHu · 仅限个人非商业使用。** 机构、团队或商业使用须另行授权。详见[使用许可](LICENSE)。
+
 先确认要在哪台设备上运行。已有文件夹时直接进入项目根目录。
 
 - **Windows** 参照[桌面浏览器版手册](desktop/README.md)，检查 Python 3.10 或更新版本，双击 `Start-Interview-Desk.cmd`。无需 Swift 或额外的 Python 包。
