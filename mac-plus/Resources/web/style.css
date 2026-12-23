@@ -528,5 +528,9 @@ dialog.category-menu::backdrop{background:transparent}
     var(--above,transparent 0%),var(--tone) 12px,
     var(--tone) calc(100% - 12px),var(--below,transparent 100%))
 }
+/* Keep each turn in its own line layout. The trailing newline remains
+   selectable text, so changing a paragraph never changes stored offsets. */
+#lib-pages .lib-body>.paper-part{display:block;min-height:1lh}
+#lib-pages .paper-part.speaker-turn::before{inset-block:0}
 #lib-pages .speaker-label{font-weight:500}
 #lib-pages .speaker-time{font-size:.9em;color:var(--muted);font-variant-numeric:tabular-nums}

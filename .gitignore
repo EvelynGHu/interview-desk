@@ -77,6 +77,8 @@ cookies.txt
 *.jpeg
 *.webp
 !docs/images/overview.png
+!docs/images/mac-roster.png
+!docs/images/mac-library.png
 !mobile/ui/icon.png
 !docs/example.pdf
 

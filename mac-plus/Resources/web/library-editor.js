@@ -67,11 +67,18 @@
     const start=before.toString().length;
     return [start,start+r.toString().length];
   }
+  function segmented(page){return page.firstElementChild?.classList.contains('paper-part')}
   function textRange(s,a,b){
     const walk=document.createTreeWalker(s.page,NodeFilter.SHOW_TEXT);
     let text=walk.nextNode(),start=0;
     function point(i){
       while(text&&start+text.length<i){start+=text.length;text=walk.nextNode()}
+      // A caret after a terminal newline belongs to the start of the next
+      // block. Do not leave it after the invisible separator of the previous one.
+      if(text&&i===start+text.length&&text.data.endsWith('\n')&&segmented(s.page)){
+        if(i===s.body.length)return [s.page.lastElementChild,0];
+        start+=text.length;text=walk.nextNode();
+      }
       return text?[text,i-start]:[s.page,0];
     }
     const range=document.createRange();
@@ -324,7 +331,21 @@
       if(composer)window.CSS?.highlights?.delete('paper-proposal');
       rows.clear();
     }
-    return {render,activate,compose,finish,dispose};
+    // A text-only edit preserves the marks and cards. Update excerpts whose
+    // text changed, then position all visible cards together on the next frame.
+    function shift(page,body,comments){
+      const row=rows.get(page);
+      if(!row)return;
+      for(const item of row.items){
+        const [a,b]=comments[item.index];
+        item.left=a;
+        const quote=item.card.querySelector('.paper-card-bar span');
+        const value=body.slice(a,b).trim().slice(0,90).replace(/\s+/g,' ');
+        if(quote.textContent!==value)quote.textContent=value;
+      }
+      resize();
+    }
+    return {render,shift,activate,compose,finish,dispose};
   }
   function readOnly(root,row){
     const pages=root.querySelector('.paper-pages'),page=pages.querySelector('.lib-body');
@@ -336,7 +357,7 @@
     });
     return {dirty:()=>false,flush:async()=>{},dispose:margin.dispose};
   }
-  function mount({root,entries,paint,save,onEdit,allowClear=false}){
+  function mount({root,entries,paint,paintPart,save,onEdit,allowClear=false}){
     const tools=root.querySelector('#lib-tools'),issue=root.querySelector('#lib-issue');
     const pages=root.querySelector('#lib-pages,.paper-pages'),status=root.querySelector('#lib-save');
     const level=tools.querySelector('#paper-level'),composerBox=root.querySelector('#paper-comment');
@@ -410,11 +431,28 @@
       if(!s.composing)timer=setTimeout(autosave,650);
       indicate();
     }
+    const markup=html=>html?.replaceAll(' title="查看右侧批注"','');
+    // Enter, paste, undo and speaker changes can affect adjacent turns.
+    // Recompute their markup but retain unchanged nodes on both sides.
+    function reconcile(page,parts){
+      const existing=page.childNodes;
+      let head=0,tail=existing.length,end=parts.length;
+      while(head<tail&&head<end&&markup(existing[head].outerHTML)===parts[head])head++;
+      while(tail>head&&end>head&&markup(existing[tail-1].outerHTML)===parts[end-1]){tail--;end--}
+      if(head===tail&&head===end)return;
+      const next=document.createElement('template');
+      next.innerHTML=parts.slice(head,end).join('');
+      const range=document.createRange();
+      range.setStart(page,head);range.setEnd(page,tail);range.deleteContents();
+      page.insertBefore(next.content,existing[head]||null);
+    }
     function draw(s,focus=true){
       const top=pages.scrollTop;
-      s.page.innerHTML=paint(s.row,s.body,s.runs,s.comments);
+      const html=paint(s.row,s.body,s.runs,s.comments,true);
+      if(Array.isArray(html))reconcile(s.page,html);
+      else s.page.innerHTML=html;
       s.page.classList.toggle('paper-empty',!s.body);
-      if(!s.body||s.body.endsWith('\n'))s.page.append(document.createElement('br'));
+      if(!s.body||s.body.endsWith('\n')&&!segmented(s.page))s.page.append(document.createElement('br'));
       margin.render(s.page,s.body,s.comments);
       if(!focus)return;
       const {sel,typing}=s;
@@ -428,11 +466,42 @@
         else if(caret.height&&caret.top<box.top+8)pages.scrollTop-=box.top+8-caret.top;
       }
     }
-    function changed(s){
+    // Let the browser keep its native insertion and caret whenever the
+    // projected paragraph already matches. Repaint only that paragraph if
+    // typing changed its markup. A structural edit takes the full draw path.
+    function patchInput(s,change){
+      if(!paintPart||!segmented(s.page)||!change||s.sel[0]!==s.sel[1])return false;
+      const {before,from,to,count}=change;
+      if(count!==s.comments.length||before.slice(from,to).includes('\n'))return false;
+      const selection=window.getSelection(),node=selection.anchorNode;
+      const part=(node?.nodeType===1?node:node?.parentElement)?.closest('.paper-part');
+      if(!part||part.parentNode!==s.page)return false;
+      const local=position(part);
+      if(!local)return false;
+      const start=s.sel[0]-local[0],raw=part.textContent;
+      const end=start+raw.length,stop=end-(part.nextSibling?1:0);
+      const delta=s.body.length-before.length;
+      if(from<start||to>stop-delta||from>stop||s.body.slice(from,to+delta).includes('\n')||
+         (start>0&&s.body[start-1]!=='\n')||(part.nextSibling?!raw.endsWith('\n'):end!==s.body.length)||
+         s.body.slice(start,end)!==raw)return false;
+      const html=paintPart(s.row,s.body,s.runs,s.comments,{start,text:s.body.slice(start,stop),
+        oldText:before.slice(start,stop-delta),speaker:part.classList.contains('speaker-turn')});
+      if(html==null)return false;
+      if(markup(part.innerHTML)===html){
+        margin.shift(s.page,s.body,s.comments);
+      }else{
+        part.innerHTML=html;
+        margin.render(s.page,s.body,s.comments);
+        if(document.activeElement===s.page)setRange(s);
+      }
+      return true;
+    }
+    function changed(s,change){
       s.clear=false;
       onEdit?.(s.body);
       schedule(s);
-      draw(s,document.activeElement===s.page||tools.contains(document.activeElement));controls();
+      if(!patchInput(s,change))draw(s,document.activeElement===s.page||tools.contains(document.activeElement));
+      controls();
     }
     function insert(s,value){
       if(s.composing)return;
@@ -453,19 +522,29 @@
       }
       insert(s,'\n'+(marker[1]?String(Number(marker[1])+1)+marker[2]+' ':'• '));
     }
-    function readInput(s){
+    function readInput(s,event){
       if(s.composing)return;
-      const next=s.page.textContent,caret=position(s.page)||[next.length,next.length];
-      if(s.body===next){s.sel=caret;controls();return}
+      let next=s.page.textContent;
+      const caret=position(s.page)||[next.length,next.length];
+      // In an otherwise empty block the browser may consume the literal
+      // newline as a placeholder when committing text (including IME). It
+      // was outside the replacement range, so restore it before diffing.
+      const [left,right]=s.sel,at=caret[0];
+      const restoreBreak=segmented(s.page)&&s.body[right]==='\n'&&at>=left&&
+        (event.type==='compositionend'||event.inputType?.startsWith('insert'))&&
+        next.slice(at)===s.body.slice(right+1)&&next.slice(0,left)===s.body.slice(0,left);
+      if(restoreBreak)next=next.slice(0,at)+'\n'+next.slice(at);
+      if(s.body===next){s.sel=caret;if(restoreBreak)draw(s);controls();return}
       const limit=Math.min(s.body.length,next.length);
       let a=0,tail=0;
       while(a<limit&&a<caret[0]&&s.body[a]===next[a])a++;
       while(tail<limit-a&&tail<next.length-caret[0]&&s.body.at(-1-tail)===next.at(-1-tail))tail++;
       if(a&&/[\uD800-\uDBFF]/.test(s.body[a-1]))a--;
       if(tail&&/[\uDC00-\uDFFF]/.test(s.body.at(-tail)))tail--;
+      const change={before:s.body,from:a,to:s.body.length-tail,count:s.comments.length};
       checkpoint(s);
-      replace(s,a,s.body.length-tail,next.slice(a,next.length-tail));
-      s.sel=caret;changed(s);
+      replace(s,a,change.to,next.slice(a,next.length-tail));
+      s.sel=caret;changed(s,restoreBreak?null:change);
     }
     function editNote(s,index){
       if(noteTarget||s.composing)return;
@@ -670,11 +749,27 @@
     });
     onPage('focusout',s=>{if(!s.composing&&pending.has(s)&&!failed)autosave()});
     onPage('compositionstart',s=>{s.page.classList.remove('paper-empty');remember(s);s.composing=true;schedule(s);controls()});
-    onPage('compositionend',s=>{s.composing=false;readInput(s);s.page.classList.toggle('paper-empty',!s.body);schedule(s);controls()});
+    onPage('compositionend',(s,e)=>{s.composing=false;readInput(s,e);s.page.classList.toggle('paper-empty',!s.body);schedule(s);controls()});
     onPage('beforeinput',(s,e)=>{
       if(e.isComposing||s.composing)return;
       remember(s);
       if(!e.cancelable)return;
+      if(segmented(s.page)){
+        const [a,b]=s.sel;
+        // Native deletion across block boundaries may only merge the wrappers,
+        // leaving the literal newline behind. Keep a single source of truth.
+        if(a!==b&&s.body.slice(a,b).includes('\n')){
+          if(e.inputType.startsWith('delete')){e.preventDefault();insert(s,'');return}
+          if(e.inputType==='insertText'&&typeof e.data==='string'){e.preventDefault();insert(s,e.data);return}
+        }
+        const back=e.inputType==='deleteContentBackward'&&s.body[a-1]==='\n';
+        const forward=e.inputType==='deleteContentForward'&&s.body[a]==='\n';
+        if(a===b&&(back||forward)){
+          e.preventDefault();
+          const pos=back?a-1:a;
+          checkpoint(s);replace(s,pos,pos+1,'');s.sel=[pos,pos];s.typing=null;changed(s);return;
+        }
+      }
       if(e.inputType==='insertLineBreak'||e.inputType==='insertParagraph'){
         e.preventDefault();lineBreak(s,e.inputType==='insertParagraph');
       }else if(e.inputType==='historyUndo'||e.inputType==='historyRedo'){
@@ -683,7 +778,15 @@
         e.preventDefault();
       }
     });
-    onPage('input',(s,e)=>{if(!e.isComposing)readInput(s)});
+    onPage('input',(s,e)=>{if(!e.isComposing)readInput(s,e)});
+    // Visual block separators must never add newlines to copied text.
+    for(const action of ['copy','cut'])onPage(action,(s,e)=>{
+      if(!segmented(s.page)||s.composing||!e.clipboardData||noteTarget)return;
+      const pos=position(s.page);
+      if(!pos||pos[0]===pos[1])return;
+      e.clipboardData.setData('text/plain',s.body.slice(...pos));e.preventDefault();
+      if(action==='cut')insert(s,'');
+    });
     onPage('drop',(s,e)=>e.preventDefault());
     onPage('paste',(s,e)=>{
       e.preventDefault();
@@ -741,7 +844,7 @@
       const row=entries[field.closest('article').dataset.row];
       if(row.comments?.length)margin.render(field,row.body,row.comments);
       field.classList.toggle('paper-empty',!field.textContent);
-      if(field.textContent.endsWith('\n'))field.append(document.createElement('br'));
+      if(field.textContent.endsWith('\n')&&!segmented(field))field.append(document.createElement('br'));
     }
     tools.hidden=true;
     indicate();controls();

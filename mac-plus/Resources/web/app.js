@@ -422,56 +422,83 @@ function voiceHeader(line,person){
   const end=line.length-rest.length+prefix[0].length;
   return {key,stampEnd:stamp?lead+stamp.length:0,end,alone:!line.slice(end).trim()};
 }
-function libraryBody(row,body,runs,q='',comments=row.comments||[]){
+// Keep real line breaks in the text nodes, including those between layout
+// blocks. Stored offsets, highlights, selection and copy use the same UTF-16 text.
+function continuedVoice(line,header){
+  return !!line?.trim()&&!header&&!/^\s*(?:【|#|•|关键词[：:]|笔记[：:]|备注[：:])/.test(line);
+}
+function turnText(row,body,runs,q,comments,start,stop,header){
+  const paint=(a,b)=>bodyText(row,body.slice(a,b),runs,q,comments,a);
+  if(!header)return paint(start,stop);
+  const {stampEnd,end}=header;
+  const crosses=at=>q.length>1&&body.slice(Math.max(start,at-q.length+1),
+    Math.min(stop,at+q.length-1)).toLowerCase().includes(q);
+  if((stampEnd&&crosses(start+stampEnd))||crosses(start+end))return '<span>'+paint(start,stop)+'</span>';
+  return (stampEnd?'<span class="speaker-time">'+paint(start,start+stampEnd)+'</span>':'')+
+    '<span class="speaker-label">'+paint(start+stampEnd,start+end)+'</span>'+paint(start+end,stop);
+}
+function libraryBody(row,body,runs,q='',comments=row.comments||[],asParts=false){
   if(row.tab!=='interview')return bodyText(row,body,runs,q,comments);
   const person=voiceKey(row.name||''),lines=body.split('\n'),voices=new Map();
   const headers=lines.map(line=>voiceHeader(line,person));
-  if(!headers.some(Boolean))return bodyText(row,body,runs,q,comments);
-  const turns=[];
+  const blocked=body.length>=1800&&lines.length>1;
+  if(!blocked&&!headers.some(Boolean))return bodyText(row,body,runs,q,comments);
+  const segments=[];
   let offset=0;
   for(let i=0;i<lines.length;i++){
-    const start=offset,header=headers[i];
+    const start=offset;
+    let header=headers[i],id,hue;
     offset+=lines[i].length+1;
-    if(!header)continue;
-    // TXT exports may put the label and time on the preceding line.
-    if(header.alone){
-      const next=lines[i+1];
-      if(!next?.trim()||headers[i+1]||/^\s*(?:【|#|•|关键词[：:]|笔记[：:]|备注[：:])/.test(next))continue;
-      offset+=next.length+1;i++;
+    if(header?.alone){
+      if(continuedVoice(lines[i+1],headers[i+1]))offset+=lines[++i].length+1;
+      else header=null;
     }
-    const {key,stampEnd,end}=header;
-    if(!voices.has(key))voices.set(key,voices.size);
-    const id=voices.get(key);
-    const hue=[262,165,34,210,340,82][id]??Math.round(id*137.508%360);
-    turns.push({start,stop:offset-1,stampEnd,end,id,hue});
-  }
-  const parts=[];
-  let plain=0;
-  const paint=(start,end)=>bodyText(row,body.slice(start,end),runs,q,comments,start);
-  for(const [i,turn] of turns.entries()){
-    const {start,stop,stampEnd,end,id,hue}=turn;
-    const prev=turns[i-1],next=turns[i+1];
-    // Blend only across a single line break. Notes and blank lines stay clear.
-    let style='--voice-hue:'+hue;
-    if(prev&&prev.stop+1===start)style+=';--above-hue:'+prev.hue;
-    if(next&&stop+1===next.start)style+=';--below-hue:'+next.hue;
-    if(plain<start)parts.push(paint(plain,start));
-    parts.push('<span class="speaker-turn" data-speaker="'+id+'" style="'+style+'">');
-    // Keep a search hit spanning the label and speech in one <mark>.
-    const crosses=at=>q.length>1&&body.slice(Math.max(start,at-q.length+1),
-      Math.min(stop,at+q.length-1)).toLowerCase().includes(q);
-    if((stampEnd&&crosses(start+stampEnd))||crosses(start+end)){
-      parts.push('<span>',paint(start,stop),'</span>');
-    }else{
-      if(stampEnd)parts.push('<span class="speaker-time">'+paint(start,start+stampEnd)+'</span>');
-      parts.push('<span class="speaker-label">'+paint(start+stampEnd,start+end)+'</span>',
-        paint(start+end,stop));
+    if(header){
+      if(!voices.has(header.key))voices.set(header.key,voices.size);
+      id=voices.get(header.key);
+      hue=[262,165,34,210,340,82][id]??Math.round(id*137.508%360);
     }
-    parts.push('</span>');
-    plain=stop;
+    segments.push({start,stop:offset-1,header,id,hue});
   }
-  if(plain<body.length)parts.push(paint(plain,body.length));
-  return parts.join('');
+  // Runs are normalized and sorted. Pass only the runs that touch this
+  // paragraph to the formatter, even on a structural edit or initial load.
+  let first=0;
+  const parts=segments.map(({start,stop,header,id,hue},i)=>{
+    while(first<runs.length&&runs[first][1]<=start)first++;
+    let limit=first;
+    while(limit<runs.length&&runs[limit][0]<=stop)limit++;
+    const local=runs.slice(first,limit);
+    let text=turnText(row,body,local,q,comments,start,stop,header);
+    const br=stop<body.length?bodyText(row,'\n',local,q,comments,stop):'';
+    if(blocked)text+=br||(!text?'<br>':'');
+    if(header){
+      let style='--voice-hue:'+hue;
+      const prev=segments[i-1],next=segments[i+1];
+      if(prev?.header)style+=';--above-hue:'+prev.hue;
+      if(next?.header)style+=';--below-hue:'+next.hue;
+      text='<span class="'+(blocked?'paper-part ':'')+'speaker-turn" data-speaker="'+id+'" style="'+style+'">'+text+'</span>';
+    }else if(blocked)text='<span class="paper-part">'+text+'</span>';
+    return blocked?text:text+br;
+  });
+  return blocked&&asParts?parts:parts.join('');
+}
+// One edit within a paragraph leaves the global voice palette intact unless
+// the speaker identity, timestamp-only pairing, or a neighbour's role changes.
+function libraryPart(row,body,runs,q,comments,{start,oldText,text,speaker}){
+  const person=voiceKey(row.name||'');
+  const oldLines=oldText.split('\n'),lines=text.split('\n');
+  const old=voiceHeader(oldLines[0],person),now=voiceHeader(lines[0],person);
+  if(old?.key!==now?.key||old?.alone!==now?.alone)return;
+  if(lines.length===2){
+    if(!speaker||!now?.alone||!continuedVoice(lines[1],voiceHeader(lines[1],person)))return;
+  }else if(lines.length!==1||speaker!==!!(now&&!now.alone))return;
+  if(!speaker&&start&&continuedVoice(text,now)!==continuedVoice(oldText,old)){
+    const prev=body.slice(body.lastIndexOf('\n',start-2)+1,start-1);
+    if(voiceHeader(prev,person)?.alone)return;
+  }
+  const stop=start+text.length;
+  const inner=turnText(row,body,runs,q,comments,start,stop,speaker?now:null);
+  return inner+(stop<body.length?bodyText(row,'\n',runs,q,comments,stop):!inner?'<br>':'');
 }
 function unmountDraft(){
   draftEditor?.dispose();draftEditor=null;
@@ -1160,7 +1187,9 @@ const library=(()=>{
     unmount();
     $('#lib-pages').innerHTML=html;
     $('#lib-pages').scrollTop=0;
-    editor=window.deskPaper.mount({root:panel(),entries,paint:(row,body,runs,comments)=>libraryBody(row,body,runs,q,comments),save:saveRow,onEdit:clearLocator});
+    editor=window.deskPaper.mount({root:panel(),entries,paint:(row,body,runs,comments,asParts)=>libraryBody(row,body,runs,q,comments,asParts),
+      paintPart:(row,body,runs,comments,part)=>libraryPart(row,body,runs,q,comments,part),
+      save:saveRow,onEdit:clearLocator});
     indexHits(true);
   }
   async function saveRow(row,{body,runs,comments}){
