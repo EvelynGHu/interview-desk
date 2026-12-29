@@ -1,0 +1,27 @@
+#today{flex:none;justify-content:flex-start;font-size:13px;font-weight:600;color:var(--pine);margin:0 18px 9px;padding:3px 6px;height:30px;border-radius:8px;gap:7px}
+#today:hover{background:var(--mint)}
+#today small{margin-left:auto;font-weight:480;font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis}
+#today>svg:last-child{color:var(--muted)}
+.roster-row .roster-time{grid-column:1/-1;margin-top:2px;font-size:12px;font-weight:530;color:var(--pine);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lib-meta .lib-attribution{font-style:normal;font-weight:500;font-size:12px;color:var(--pine);background:var(--mint);padding:2px 7px;border-radius:5px}
+#search-owner:not([hidden]){flex:none;display:flex;gap:6px;font-size:12px;margin:8px 20px 0;color:var(--ink)}
+#search-owner span:first-child{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#search-owner span+span{margin-left:auto;flex:none;color:var(--pine);font-weight:570}
+#today-next{font-size:13px;line-height:1.65;margin:0 1px 14px;overflow-wrap:anywhere;white-space:pre-line}
+#today-next strong{color:var(--pine);font-weight:650;margin-right:8px}
+dialog.today-sheet{width:min(720px,90vw);overflow-wrap:anywhere}
+.today-sheet .heading{margin-bottom:4px}
+.today-sheet .today-heading{font-size:14px;color:var(--muted);margin-bottom:12px}
+.today-sheet details{margin-top:7px}
+.today-sheet summary{padding:8px 13px;color:var(--pine);background:var(--side);border-radius:8px;font-weight:600}
+.today-sheet summary:hover{background:var(--mint)}
+.today-sheet summary span{margin-left:5px;color:var(--muted);font-weight:520;font-variant-numeric:tabular-nums}
+.today-sheet .today-person{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr) 6em;gap:14px;width:100%;padding:10px 12px;border-radius:8px;align-items:center}
+.today-sheet .today-person:hover{background:var(--mint)}
+.today-person strong,.today-person .today-detail>span{display:block;font-weight:570;color:var(--ink)}
+.today-person strong{font-size:14px}
+.today-person small{display:block;line-height:1.6}
+.today-person .today-name small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.today-person .today-link{display:flex;align-items:center;justify-content:flex-end;gap:4px;color:var(--pine);font-weight:510;font-size:12px}
+@media(max-width:1060px){#today{margin-inline:14px;gap:5px}#today small{font-size:11px}}
+@media(max-height:700px){#today{margin-bottom:6px;height:26px}#names .listTop{padding-bottom:7px}}

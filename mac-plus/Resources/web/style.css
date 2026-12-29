@@ -344,10 +344,10 @@ dialog.category-menu::backdrop{background:transparent}
 #lib-issue span{flex:1;min-width:120px;overflow-wrap:anywhere;max-height:14vh;overflow:auto;user-select:text;-webkit-user-select:text}
 #lib-issue button{color:var(--pine);font-size:13px;font-weight:560;padding:4px}
 #library .lib-meta .lib-google{border:0;padding:5px;color:var(--muted);margin-left:-6px;margin-right:-5px}
-:is(#lib-pages,#draft) .lib-body{white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;-webkit-user-select:text;cursor:text;caret-color:var(--pine);font-size:16px;line-height:1.92;color:var(--ink);min-height:2em;outline:none;scroll-margin-block:26px}
-:is(#lib-pages,#draft) .lib-body::selection,:is(#lib-pages,#draft) .lib-body *::selection{background:#649eff4d}
-:is(#lib-pages,#draft) .lib-body .lib-url{color:var(--pine);text-decoration:underline;text-decoration-color:var(--line);text-underline-offset:3px}
-:is(#lib-pages,#draft) .lib-url:hover{text-decoration-color:currentColor}
+:is(#lib-pages,#draft,#deep) .lib-body{white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;-webkit-user-select:text;cursor:text;caret-color:var(--pine);font-size:16px;line-height:1.92;color:var(--ink);min-height:2em;outline:none;scroll-margin-block:26px}
+:is(#lib-pages,#draft,#deep) .lib-body::selection,:is(#lib-pages,#draft,#deep) .lib-body *::selection{background:#649eff4d}
+:is(#lib-pages,#draft,#deep) .lib-body .lib-url{color:var(--pine);text-decoration:underline;text-decoration-color:var(--line);text-underline-offset:3px}
+:is(#lib-pages,#draft,#deep) .lib-url:hover{text-decoration-color:currentColor}
 #lib-pages>article:only-of-type{min-height:100%;display:flex;flex-direction:column}
 #lib-pages>article:only-of-type .lib-body{flex:1}
 #lib-pages>article:focus-within .lib-meta>span{color:var(--pine)}
@@ -402,9 +402,9 @@ dialog.category-menu::backdrop{background:transparent}
 /* Library outline links and non-editing navigation through matching text. */
 #lib-tree .lib-sections:empty{display:none}
 #lib-tree .lib-sections{display:grid;grid-template-columns:minmax(0,1fr);margin:0 0 5px 12px;border-left:1px solid var(--line)}
-#lib-tree [data-do=lib-section]{font-size:12px;min-height:27px;padding:4px 6px 4px 9px;font-weight:590}
-#lib-tree [data-do=lib-section][data-level="2"]{padding-left:18px;font-weight:490}
-#lib-tree [data-do=lib-section][data-level="3"]{padding-left:27px;font-weight:400}
+#lib-tree [data-do=lib-section]{font-size:12px;min-height:27px;padding:4px 6px 4px 14px;font-weight:590}
+#lib-tree [data-do=lib-section][data-level="2"]{padding-left:22px;font-weight:490}
+#lib-tree [data-do=lib-section][data-level="3"]{padding-left:31px;font-weight:400}
 #lib-tree [data-do=lib-section][aria-current=location]{color:var(--pine);background:var(--mint)}
 #lib-format{flex:none;width:auto;min-width:100px;height:38px;padding:0 9px;font-weight:540;cursor:pointer;color:var(--pine);background-color:var(--paper);border-color:var(--line);font-size:13px}
 #lib-format:has(option:checked:not([value=all])){background:var(--mint)}
@@ -416,7 +416,7 @@ dialog.category-menu::backdrop{background:transparent}
 #lib-hits button{height:30px;color:var(--pine)}
 #lib-hits .btn{padding-inline:7px}
 #lib-hits [data-do=lib-hit-prev] svg{transform:rotate(180deg)}
-#lib-pages ::highlight(lib-locator){background-color:rgb(246 190 53 / 36%);text-decoration:underline}
+:is(#lib-pages,#deep) ::highlight(lib-locator){background-color:rgb(246 190 53 / 36%);text-decoration:underline}
 @container (max-width:660px){
   .lib-controls .search{width:clamp(164px,29cqw,185px)}
   .lib-controls>div:first-child{min-width:98px}
@@ -511,12 +511,12 @@ dialog.category-menu::backdrop{background:transparent}
 
 /* Keep the original line breaks and document metrics. Only the paper
    behind a turn changes tone, including all of its wrapped lines. */
-#lib-pages .lib-body:has(.speaker-turn){
+:is(#lib-pages,#deep,#draft) .lib-body:has(.speaker-turn){
   /* Keep the 30px Mac line grid at fractional display scales too. */
   isolation:isolate;container-type:inline-size;line-height:1.875
 }
-#lib-pages .speaker-turn{position:relative}
-#lib-pages .speaker-turn::before{
+:is(#lib-pages,#deep,#draft) :is(.speaker-turn,.speaker-more){position:relative}
+:is(#lib-pages,#deep,#draft) :is(.speaker-turn,.speaker-more)::before{
   content:"";position:absolute;pointer-events:none;z-index:-1;
   inset-block:-6px;left:-8px;width:calc(100cqw + 16px);
   /* Each side paints half the same transition. With no neighbour, fade to paper. */
@@ -530,10 +530,14 @@ dialog.category-menu::backdrop{background:transparent}
 }
 /* Keep each turn in its own line layout. The trailing newline remains
    selectable text, so changing a paragraph never changes stored offsets. */
-#lib-pages .lib-body>.paper-part{display:block;min-height:1lh}
-#lib-pages .paper-part.speaker-turn::before{inset-block:0}
-#lib-pages .speaker-label{font-weight:500}
-#lib-pages .speaker-time{font-size:.9em;color:var(--muted);font-variant-numeric:tabular-nums}
+:is(#lib-pages,#deep,#draft) .lib-body>.paper-part{display:block;min-height:1lh}
+/* WebKit rounds the selection around absolutely positioned backgrounds.
+   Overlap just their transparent edges so no selected seam shows between turns. */
+:is(#lib-pages,#deep,#draft) .paper-part:is(.speaker-turn,.speaker-more)::before{
+  inset-block:-2px;border-block:2px solid transparent;background-clip:padding-box
+}
+:is(#lib-pages,#deep,#draft) .speaker-label{font-weight:500}
+:is(#lib-pages,#deep,#draft) .speaker-time{font-size:.9em;color:var(--muted);font-variant-numeric:tabular-nums}
 
 /* Topic card and reversible local deletion. */
 dialog .project-item{gap:5px;min-height:48px;border-bottom:1px solid var(--line)}
@@ -547,3 +551,77 @@ dialog .project-danger:hover{background:#d04a3214;color:#ab3e31}
 dialog .project-confirm{font-weight:650;margin:8px 0}
 dialog .project-confirm~.hint{margin-top:8px}
 dialog .project-remove,dialog .project-remove:hover{background:#ab3e31;color:white}
+
+/* Find and replace floats below the search box, so it never moves the text. */
+.lib-controls{position:relative}
+#lib-find{position:absolute;z-index:6;top:calc(100% - 10px);right:var(--read-pad);max-width:calc(100% - 2*var(--read-pad));display:flex;align-items:center;gap:4px;padding:6px 6px 6px 12px;background:var(--paper);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 26px rgb(20 30 40/14%);text-shadow:none}
+#lib-find[hidden],#lib-find button[hidden]{display:none}
+.lib-controls:has(+#lib-hits:not([hidden])) #lib-find{top:calc(100% + 38px)}
+#lib-find-count{font-size:12px;color:var(--muted);white-space:nowrap;font-variant-numeric:tabular-nums;margin-right:2px}
+#lib-find input{width:clamp(110px,24cqw,190px);height:32px;padding:4px 10px;font-size:13px;margin-inline:2px}
+#lib-find button{height:32px;font-size:13px}
+#lib-find .btn{padding:0 9px;color:var(--pine)}
+#lib-find .icon{width:28px}
+#lib-find [data-find=prev] svg{transform:rotate(180deg)}
+@container (max-width:560px){
+  #lib-find{flex-wrap:wrap;left:var(--read-pad)}
+  #lib-find input{flex:1 1 120px}
+}
+
+/* Only there while a document still has raw Markdown in it. */
+#library .lib-meta .lib-tidy{margin-left:auto;flex:none;max-width:none;padding:3px 10px;border-radius:7px;font-size:12px;font-weight:570;color:var(--pine);background:var(--mint)}
+#library .lib-meta .lib-tidy:not([hidden])+span{margin-left:0}
+.lib-tidy[hidden],#lib-tools .paper-tidy[hidden]{display:none}
+#lib-tools .paper-tidy{padding:0 9px;font-size:13px;font-weight:570;color:var(--pine);background:var(--mint)}
+
+/* Outline arrows: one for a person, one for a heading that has smaller ones below it. */
+#lib-tree .lib-sections[hidden],#lib-tree .lib-fold[hidden]{display:none}
+#lib-tree .lib-leaf-row .lib-fold,#lib-tree .lib-section-row .lib-fold{flex:none;justify-content:center;padding:0;color:var(--muted)}
+#lib-tree .lib-leaf-row .lib-fold{width:22px;margin-right:-3px}
+#lib-tree .lib-fold:hover{color:var(--pine)}
+#lib-tree .lib-leaf-row [data-do=lib-name][aria-pressed]{padding-left:4px}
+#lib-tree .lib-fold[hidden]+[data-do=lib-name][aria-pressed]{padding-left:26px}
+#lib-tree .lib-section-row{display:flex;align-items:center;min-width:0;position:relative}
+#lib-tree .lib-section-row [data-do=lib-section]{flex:1}
+/* The arrow sits in the title's own margin, so all the titles stay aligned. */
+#lib-tree .lib-section-row .lib-fold{position:absolute;left:-2px;width:17px;height:27px;min-height:0}
+#lib-tree .lib-section-row[data-level="2"] .lib-fold{left:5px}
+#lib-tree .lib-section-row[data-level="3"] .lib-fold{left:14px}
+
+/* The person's header is the way to edit the person. */
+.hero-id>*{cursor:pointer;width:fit-content;max-width:100%}
+.hero .hero-edit{width:30px;height:30px;margin-left:7px;vertical-align:middle;opacity:0;color:var(--pine)}
+.hero-id:hover .hero-edit,.hero-edit:focus-visible{opacity:1}
+
+/* People found by a search, to be picked before they join the list. */
+dialog .lead{display:flex;gap:12px;padding:14px 0;border-bottom:1px solid var(--line)}
+dialog .lead>input{flex:none;width:17px;height:17px;margin:3px 0 0;padding:0;accent-color:var(--pine);cursor:pointer}
+dialog .lead>div{flex:1;min-width:0;overflow-wrap:anywhere}
+dialog .lead label{display:flex;align-items:baseline;gap:8px;margin:0 0 3px;cursor:pointer}
+dialog .lead label strong{margin:0;font-size:15px;font-weight:650}
+dialog .lead p{margin:2px 0;line-height:1.6}
+dialog .lead .row{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;margin-top:7px}
+dialog .lead select{width:auto;min-width:110px;height:31px;padding:0 8px;margin:0;font-size:13px}
+dialog .lead .row button{font-size:12px;color:var(--pine)}
+dialog .lead.known{opacity:.6}
+dialog .lead~details{margin-top:14px}
+dialog .card-leads{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:2px 0 14px;padding:8px 8px 8px 13px;border-radius:9px;background:var(--mint);font-size:13px}
+
+/* The topic's own document: a small page beside the drafts, a full one in the library. */
+/* One flat page, with the measurements of the sticky note above it. */
+.topic-card{padding:0;border:1px solid color-mix(in srgb,var(--pine) 15%,var(--mint));box-shadow:0 1px 2px rgb(40 30 70/4%)}
+.topic-card:hover,.topic-card:focus-within{border-color:color-mix(in srgb,var(--pine) 45%,var(--mint))}
+.topic-card>button{display:block;width:100%;padding:12px 15px;text-align:left;white-space:normal;color:inherit;border-radius:11px}
+.topic-head{display:flex;align-items:center;gap:5px;min-height:23px;font-size:14px;font-weight:630}
+.topic-head svg{flex:none}
+.topic-head small{margin-left:auto;padding-right:4px;font-size:11px;font-weight:400;color:inherit;opacity:.85;white-space:nowrap;font-variant-numeric:tabular-nums}
+.topic-text{display:block;min-height:clamp(66px,10vh,112px);margin-top:7px;font-size:13px;line-height:1.7;color:var(--ink)}
+.topic-text>span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.topic-text>.title{font-weight:600}
+.topic-text.blank{color:inherit;opacity:.78}
+@media(max-width:1060px){.topic-card>button{padding:10px 12px}}
+@media(max-height:700px){.topic-text{min-height:46px}}
+#lib-tree .lib-sections:not(:empty)+.hint{display:none}
+#lib-tree [data-do=lib-section][data-level="1"]{padding-left:14px}
+#lib-pages .paper-empty[data-placeholder]{position:relative}
+#lib-pages .paper-empty[data-placeholder]::before{content:attr(data-placeholder);position:absolute;inset:0 0 auto;color:var(--muted);font-size:15px;pointer-events:none;user-select:none;-webkit-user-select:none}

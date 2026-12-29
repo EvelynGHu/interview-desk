@@ -36,6 +36,7 @@
       ${tool('clear','清除格式',icon('M4 5h15M12 5 7 20m7-6 6 6m0-6-6 6'))}
       </span>
       <span class="fill"></span>
+      <button type="button" data-fmt="tidy" class="paper-tidy" title="把 Markdown 符号变成标题、加粗和列表" hidden>整理格式</button>
       <span id="lib-save" role="status" title="修改会自动存到本机，也可按 ⌘S"></span>
     </div>
     <div id="paper-comment" hidden role="group" aria-labelledby="paper-note-title">
@@ -52,7 +53,6 @@
     <div id="lib-issue" role="alert" hidden><span></span>
       <button type="button" data-recover="locate">定位</button>
       <button type="button" data-recover="retry">重试</button>
-      <button type="button" data-recover="empty" hidden>确认清空</button>
       <button type="button" data-recover="reset">放弃本条修改</button>
     </div>`;
 
@@ -98,7 +98,29 @@
       s.sel=pos;s.typing=null;
     }
   }
-  function snapshot(s){return {body:s.body,runs:s.runs,comments:s.comments,sel:s.sel,typing:s.typing}}
+  function snapshot(s){
+    s.refs=window.deskEvidence?.capture(s.page,s.body,s.refs);
+    return {body:s.body,runs:s.runs,comments:s.comments,sel:s.sel,typing:s.typing,refs:s.refs};
+  }
+  function restore(s,previous){
+    // A link may have been created after the edit being undone. Its ID
+    // won't be in that older snapshot. Carry it through the changed span.
+    const extra=new Map();
+    s.refs?.forEach((pos,key)=>{
+      if(key[0]!=='t'&&!previous.refs?.has(key))extra.set(key,pos);
+    });
+    let refs=previous.refs;
+    if(extra.size){
+      const before=s.body,after=previous.body,limit=Math.min(before.length,after.length);
+      let a=0,tail=0;
+      while(a<limit&&before[a]===after[a])a++;
+      while(tail<limit-a&&before.at(-tail-1)===after.at(-tail-1))tail++;
+      if(a&&/[\uD800-\uDBFF]/.test(before[a-1]))a--;
+      if(tail&&/[\uDC00-\uDFFF]/.test(before.at(-tail)))tail--;
+      refs=new Map([...(refs||[]),...moveRefs(extra,a,before.length-tail,after.slice(a,after.length-tail))]);
+    }
+    Object.assign(s,previous,{refs});
+  }
   function checkpoint(s){
     // Bound history for long transcripts, while keeping individual changes undoable after save.
     if(s.undo.length>=Math.min(80,Math.max(8,Math.floor(4000000/Math.max(1,s.body.length)))))s.undo.shift();
@@ -118,20 +140,39 @@
   }
   // Comments follow surviving text. Never attach a deleted sentence's note
   // to its neighbour, and never mutate a saved or undoable snapshot.
-  function moveNotes(comments,a,b,length){
+  // Find and replace swaps words inside a sentence, so there the note keeps
+  // covering the new words, even at its very edge.
+  function moveNotes(comments,a,b,length,swapped=false){
     if(!comments.length)return comments;
     const shift=length-(b-a),result=[];
     for(const [from,to,note] of comments){
       if(to<=a)result.push([from,to,note]);
       else if(from>=b)result.push([from+shift,to+shift,note]);
       else if(from===a&&to===b&&length)result.push([a,a+length,note]);
+      else if(swapped&&length&&from<=a&&to>=b)result.push([from,to+shift,note]);
       else if(from<a||to>b)result.push([from<a?from:a+length,to>b?to+shift:a,note]);
     }
     return result;
   }
-  function replace(s,a,b,value){
+  // Editing never unlinks a reference. Keep even a collapsed range so that
+  // deleting a question and typing its replacement can be separate actions.
+  function moveRefs(refs,a,b,value){
+    if(!refs)return;
+    const next=new Map(),delta=value.length-(b-a);
+    for(const [key,pos] of refs){
+      const {start,end}=pos;
+      if(a===b&&a===end&&!value.includes('\n')){
+        next.set(key,{start,end:end+value.length});
+      }else if(a>=end)next.set(key,pos);
+      else if(b<=start)next.set(key,{start:start+delta,end:end+delta});
+      else next.set(key,{start:Math.min(start,a),end:Math.max(b,end)+delta});
+    }
+    return next;
+  }
+  function replace(s,a,b,value,swapped=false){
     let runs=editRuns(s.runs,a,b,value.length);
-    s.comments=moveNotes(s.comments,a,b,value.length);
+    s.refs=moveRefs(s.refs,a,b,value);
+    s.comments=moveNotes(s.comments,a,b,value.length,swapped);
     let typing=s.typing??(a===b&&!value.includes('\n')?s.runs.find(r=>r[1]===a)?.[2]:null);
     if(typing==null&&value&&!value.includes('\n')){
       const heading=s.runs.find(([start,end,mask])=>start<=a&&a<end&&(mask&headingMask));
@@ -175,6 +216,9 @@
   }
   // Cards live outside the editable element, so copying, offsets, the IME and
   // undo all see exactly the same plain text with or without the margin.
+  // Side by side, every document scrolls on its own.
+  const scrollerOf=(page,pages)=>page.closest('.paper-scroll')||pages;
+  const isFixed=page=>page.getAttribute('aria-readonly')==='true';
   function mountMargins(pages,onEdit){
     const rows=new Map(),events=new AbortController();
     let current,composer,frame;
@@ -213,15 +257,16 @@
     function reveal(row,card,preferCard){
       const slot=row.items.find(x=>x.card===card);
       if(!slot)return;
-      const viewport=pages.getBoundingClientRect(),rect=card.getBoundingClientRect();
+      const scroller=scrollerOf(row.rail,pages);
+      const viewport=scroller.getBoundingClientRect(),rect=card.getBoundingClientRect();
       const anchor=markTop(slot.anchor)??rect.top;
       let top=Math.min(rect.top,anchor),bottom=Math.max(rect.bottom,anchor+25);
       if(bottom-top>viewport.height-20){
         top=preferCard?rect.top:anchor;
         bottom=preferCard?Math.min(rect.bottom,top+viewport.height-20):anchor+25;
       }
-      if(top<viewport.top+10)pages.scrollTop+=top-viewport.top-10;
-      else if(bottom>viewport.bottom-10)pages.scrollTop+=bottom-viewport.bottom+10;
+      if(top<viewport.top+10)scroller.scrollTop+=top-viewport.top-10;
+      else if(bottom>viewport.bottom-10)scroller.scrollTop+=bottom-viewport.bottom+10;
     }
     function clear(){
       if(!current)return;
@@ -261,7 +306,7 @@
       }
       const marks=comments.map(()=>[]);
       for(const el of page.querySelectorAll('.fmt-comment')){
-        el.title='查看右侧批注';
+        el.title='查看批注';
         marks[Number(el.dataset.comment)]?.push(el);
       }
       const previous=row.cards;
@@ -357,7 +402,7 @@
     });
     return {dirty:()=>false,flush:async()=>{},dispose:margin.dispose};
   }
-  function mount({root,entries,paint,paintPart,save,onEdit,allowClear=false,showComments=true}){
+  function mount({root,entries,paint,paintPart,save,onEdit,checkTidy,showTidy=false,showComments=true,fixedTools=false}){
     const tools=root.querySelector('#lib-tools'),issue=root.querySelector('#lib-issue');
     const pages=root.querySelector('#lib-pages,.paper-pages'),status=root.querySelector('#lib-save');
     const level=tools.querySelector('#paper-level'),composerBox=root.querySelector('#paper-comment');
@@ -380,6 +425,7 @@
       level.value=headings[(masks[0]>>7)&3];
       for(const button of buttons){
         const {fmt,fmtColor}=button.dataset;
+        if(fmt==='tidy'){button.hidden=!showTidy||!s||!untidy(s);continue}
         button.disabled=!s||s.composing||(fmt==='undo'&&!s.undo.length)||(fmt==='redo'&&!s.redo.length);
         if(fmt in bits||fmtColor!==undefined){
           const count=masks.filter(m=>fmtColor!==undefined?((m>>3)&7)===Number(fmtColor):m&bits[fmt]).length;
@@ -387,13 +433,11 @@
         }
       }
     }
-    const clearButton=issue.querySelector('[data-recover=empty]');
     function indicate(){
       status.textContent=failed?'未保存':noteTarget?'批注待确认':job?'保存中…':pending.size?'待保存':'已存到本机';
       status.dataset.state=failed?'error':dirty()?'pending':'saved';
       issue.hidden=!failed;
-      clearButton.hidden=!failed||!allowClear||!!failed.s.body.trim();
-      if(failed)issue.querySelector('span').textContent=failed.s.row.name+' · '+failed.message;
+      if(failed)issue.querySelector('span').textContent=(failed.s.row.label||failed.s.row.name)+' · '+failed.message;
       signal();
     }
     // Writes share a project revision. Serialize them across rows, and only
@@ -403,16 +447,22 @@
         const s=pending.values().next().value;
         if(s.composing)throw Error('请先完成正在输入的文字。');
         const current=snapshot(s);
-        if(s.clear){current.clear=true;s.clear=false}
         try{
           if(current.body!==s.saved.body||JSON.stringify(current.runs)!==JSON.stringify(s.saved.runs)||
              JSON.stringify(current.comments)!==JSON.stringify(s.saved.comments))
             await save(s.row,current);
+          if(current.body!==s.saved.body&&current.refs)s.positionsPending=true;
+          // A retry after an attribution write error must not submit the
+          // already saved document a second time or roll its content back.
+          s.saved=current;
+          if(s.positionsPending){
+            await window.deskEvidence.storePositions(s.page,current);
+            s.positionsPending=false;
+          }
         }catch(error){
           failed={s,message:error.message||'无法保存修改，请重试。'};
           throw error;
         }
-        s.saved=current;
         if(!s.composing&&s.body===current.body&&s.runs===current.runs&&s.comments===current.comments)pending.delete(s);
         else{pending.delete(s);pending.add(s)}
       }
@@ -432,7 +482,7 @@
       if(!s.composing)timer=setTimeout(autosave,650);
       indicate();
     }
-    const markup=html=>html?.replaceAll(' title="查看右侧批注"','');
+    const markup=html=>html?.replaceAll(' title="查看批注"','');
     // Enter, paste, undo and speaker changes can affect adjacent turns.
     // Recompute their markup but retain unchanged nodes on both sides.
     function reconcile(page,parts){
@@ -448,7 +498,7 @@
       page.insertBefore(next.content,existing[head]||null);
     }
     function draw(s,focus=true){
-      const top=pages.scrollTop;
+      const scroller=scrollerOf(s.page,pages),top=scroller.scrollTop;
       const html=paint(s.row,s.body,s.runs,s.comments,true);
       if(Array.isArray(html))reconcile(s.page,html);
       else s.page.innerHTML=html;
@@ -460,11 +510,11 @@
       s.page.focus({preventScroll:true});
       s.sel=sel;s.typing=typing;
       const range=setRange(s);
-      pages.scrollTop=top;
+      scroller.scrollTop=top;
       if(range.collapsed){
-        const caret=range.getBoundingClientRect(),box=pages.getBoundingClientRect();
-        if(caret.height&&caret.bottom>box.bottom-24)pages.scrollTop+=caret.bottom-box.bottom+24;
-        else if(caret.height&&caret.top<box.top+8)pages.scrollTop-=box.top+8-caret.top;
+        const caret=range.getBoundingClientRect(),box=scroller.getBoundingClientRect();
+        if(caret.height&&caret.bottom>box.bottom-24)scroller.scrollTop+=caret.bottom-box.bottom+24;
+        else if(caret.height&&caret.top<box.top+8)scroller.scrollTop-=box.top+8-caret.top;
       }
     }
     // Let the browser keep its native insertion and caret whenever the
@@ -498,19 +548,60 @@
       return true;
     }
     function changed(s,change){
-      s.clear=false;
-      onEdit?.(s.body);
+      onEdit?.(s.body,s.row,s.runs);
       schedule(s);
       if(!patchInput(s,change))draw(s,document.activeElement===s.page||tools.contains(document.activeElement));
+      window.deskEvidence?.changed(s.page);
       controls();
     }
-    function insert(s,value){
+    // Interviews also lose the blank lines between question and answer.
+    const manner=s=>({transcript:s.row.tab==='interview'});
+    function untidy(s){
+      if(s.checked!==s.body){
+        s.checked=s.body;
+        s.untidy=window.deskTidy.needed(s.body,{...manner(s),runs:s.runs});
+      }
+      return s.untidy;
+    }
+    function reshape(s,from,to,whole){
+      const next=window.deskTidy.apply(s.body,{...manner(s),runs:s.runs,comments:s.comments,from,to});
+      if(!next)return null;
+      checkTidy?.(s.row,next,whole);
+      checkpoint(s);
+      if(s.refs)s.refs=new Map(Array.from(s.refs,([key,pos])=>{
+        const a=next.caret(pos.start),b=next.caret(pos.end);
+        return [key,{start:Math.min(a,b),end:Math.max(a,b)}];
+      }));
+      s.body=next.body;s.runs=normalize(next.body,next.runs);s.comments=next.comments;
+      s.sel=s.sel.map(next.caret);s.typing=null;
+      return next;
+    }
+    function announce(next){
+      notify('已整理格式'+(next.moved?'，开头的说明挪到了文末':'')+'。按 ⌘Z 可还原');
+    }
+    function tidy(s){
+      if(!s||s.composing)return;
+      if(noteTarget){notify('请先保存或取消批注。');return}
+      try{
+        s.page.focus({preventScroll:true});
+        const next=reshape(s,0,s.body.length,true);
+        if(!next){notify('这份资料没有需要整理的格式。');return}
+        changed(s);announce(next);
+      }catch(error){notify(error.message,5600)}
+    }
+    function insert(s,value,pasted=false){
       if(s.composing)return;
       remember(s);
       const [a,b]=s.sel;
       value=value.replace(/\r\n?/g,'\n');
       checkpoint(s);replace(s,a,b,value);
-      s.sel=[a+value.length,a+value.length];changed(s);
+      s.sel=[a+value.length,a+value.length];
+      // Tidying is a step of its own: the first undo brings the pasted text
+      // back exactly as it was, the next one removes it.
+      let next;
+      if(pasted)try{next=reshape(s,a,a+value.length,false)}catch{}
+      changed(s);
+      if(next)announce(next);
     }
     function lineBreak(s,continueList){
       const [a,b]=s.sel,start=a?s.body.lastIndexOf('\n',a-1)+1:0;
@@ -623,6 +714,7 @@
       if(!s||s.composing||noteTarget)return;
       if(document.activeElement===s.page)remember(s);
       if(fmt==='comment'){editNote(s);return}
+      if(fmt==='tidy'){tidy(s);return}
       if(headings.includes(fmt)){
         const range=paragraphRange(s),style=headings.indexOf(fmt)<<7;
         if(range[0]!==range[1]){
@@ -636,7 +728,7 @@
       }else if(fmt==='undo'||fmt==='redo'){
         const from=s[fmt],to=fmt==='undo'?s.redo:s.undo;
         if(!from.length)return;
-        to.push(snapshot(s));Object.assign(s,from.pop());
+        to.push(snapshot(s));restore(s,from.pop());
       }else if(fmt==='bullet'||fmt==='number'){
         list(s,fmt);
       }else if(s.sel[0]===s.sel[1]){
@@ -675,10 +767,40 @@
       page.lastElementChild?.scrollIntoView({block:'nearest'});
       notify('在正文末尾输入'+level.selectedOptions[0].textContent+'，回车继续写正文。');
     }
+    // Find and replace edits the live text through the same history, comments
+    // and autosave as typing. One batch is one undo step per document.
+    function stateAt(i){
+      const page=pages.querySelector('article[data-row="'+i+'"] .lib-body');
+      return page?state(page):null;
+    }
+    function replaceText(i,ranges,value){
+      const s=stateAt(i);
+      if(noteTarget)throw Error('请先保存或取消批注。');
+      if(!s||s.composing)throw Error('请先完成正在输入的文字。');
+      checkpoint(s);
+      const mark=s.undo.at(-1);
+      for(const [a,b] of [...ranges].reverse()){
+        // Only replacements inherit the first replaced character's style.
+        // Excerpts inserted between paragraphs always start as plain text.
+        s.typing=a===b?0:(s.runs.find(r=>r[0]<=a&&a<r[1])?.[2]??0);
+        replace(s,a,b,value,true);
+      }
+      s.typing=null;
+      s.sel=[ranges[0][0]+value.length,ranges[0][0]+value.length];
+      changed(s);
+      return mark;
+    }
+    function revert(i,mark){
+      const s=stateAt(i);
+      if(!s||s.composing||noteTarget||s.undo.at(-1)!==mark)return false;
+      s.redo.push(snapshot(s));restore(s,s.undo.pop());
+      changed(s);
+      return true;
+    }
     function onPage(type,fn){
       listen(pages,type,e=>{
         const page=e.target.closest('.lib-body');
-        if(!page)return;
+        if(!page||isFixed(page)&&!['copy','click','pointerdown'].includes(type))return;
         fn(state(page),e);
       });
     }
@@ -686,7 +808,7 @@
     // placed. Keep the document still until release, including a double click.
     let pressing=false,reveal,scrollShift=0;
     function syncToolbar(){
-      if(pressing||noteTarget||events.signal.aborted)return;
+      if(fixedTools||pressing||noteTarget||events.signal.aborted)return;
       const focus=document.activeElement;
       const show=!!active&&(focus===active.page||tools.contains(focus));
       if(tools.hidden===!show)return;
@@ -719,7 +841,7 @@
           e.preventDefault();
           composerBox.scrollIntoView({block:'nearest'});
           field.focus({preventScroll:true});
-          notify('请先保存或取消右侧批注。');
+          notify('请先保存或取消批注。');
           return;
         }
       }
@@ -792,7 +914,7 @@
     onPage('paste',(s,e)=>{
       e.preventDefault();
       const plain=e.clipboardData?.getData('text/plain');
-      if(plain)insert(s,plain);
+      if(plain)insert(s,plain,true);
     });
     onPage('keydown',(s,e)=>{
       if(e.isComposing||s.composing||e.keyCode===229)return;
@@ -824,32 +946,54 @@
     });
     listen(issue,'click',e=>{
       e.stopPropagation();
-      if(noteTarget){notify('请先保存或取消右侧批注。');return}
+      if(noteTarget){notify('请先保存或取消批注。');return}
       if(!failed||job)return;
       const {s}=failed,key=e.target.dataset.recover;
       if(key==='retry'){failed=null;autosave()}
-      if(key==='empty'&&allowClear&&!s.body.trim()&&confirm('确定清空这份文字和标注？')){
-        s.body='';s.runs=[];s.comments=[];s.sel=[0,0];s.clear=true;
-        draw(s,false);onEdit?.('');failed=null;autosave();
-      }
       if(key==='locate'){s.page.focus();s.page.scrollIntoView({block:'center'})}
       if(key==='reset'&&confirm('放弃这条资料未保存的修改？其他资料会保留。')){
         Object.assign(s,s.saved);s.redo.length=s.undo.length=0;
-        pending.delete(s);failed=null;draw(s,false);onEdit?.(s.body);controls();indicate();autosave();
+        pending.delete(s);failed=null;draw(s,false);window.deskEvidence?.changed(s.page);
+        onEdit?.(s.body,s.row,s.runs);controls();indicate();autosave();
       }
     });
     listen(window,'blur',()=>{pressing=false;if(pending.size&&!failed)autosave()});
-    const fields=pages.querySelectorAll('.lib-body');
-    for(const field of fields){
-      if(field.contentEditable!=='plaintext-only')field.contentEditable='true';
+    function prepare(field){
+      if(!isFixed(field)&&field.contentEditable!=='plaintext-only')field.contentEditable='true';
       const row=entries[field.closest('article').dataset.row];
+      // Insert clean text through this editor's usual undo and autosave path.
+      // References and question tags never become part of a document.
+      window.deskEvidence?.attach(field,row,{
+        refs:()=>states.get(field)?.refs,
+        selection:()=>position(field),
+        range:(a,b)=>textRange(state(field),a,b),
+        insertExcerpt(value,expected,at){
+          const s=state(field);
+          if(events.signal.aborted||!field.isConnected||row.tab!=='story'||s.composing||dirty()||s.body!==expected)
+            throw Error('稿子已变化，请核对后重新摘入。');
+          field.focus({preventScroll:true});
+          replaceText(field.closest('article').dataset.row,[[at,at]],value);
+        }
+      });
       if(row.comments?.length)margin?.render(field,row.body,row.comments);
       field.classList.toggle('paper-empty',!field.textContent);
       if(field.textContent.endsWith('\n')&&!segmented(field))field.append(document.createElement('br'));
     }
-    tools.hidden=true;
+    pages.querySelectorAll('.lib-body').forEach(prepare);
+    // A document that leaves the screen takes its history along. It must be saved first.
+    function detach(page){
+      const s=states.get(page);
+      if(s&&(pending.has(s)||failed?.s===s||noteTarget?.s===s))throw Error('请先完成当前输入。');
+      window.deskEvidence?.detach(page);
+      margin?.render(page,'',[]);
+      states.delete(page);
+      if(active===s)active=undefined;
+      controls();
+    }
+    tools.hidden=!fixedTools;
     indicate();controls();
-    return {dirty,flush,startHeading,showComment:margin?.activate,
+    return {dirty,flush,attach:prepare,detach,startHeading,showComment:margin?.activate,
+      text:i=>stateAt(i)?.body??'',replaceText,revert,tidy:i=>tidy(stateAt(i)),
       dispose(){clearTimeout(timer);clearTimeout(reveal);events.abort();margin?.dispose()}};
   }
   window.deskPaper=Object.freeze({toolbar,mount,readOnly});

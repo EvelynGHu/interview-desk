@@ -72,12 +72,22 @@ chrome.tabs.onReplaced.addListener((added, removed) => takeover(removed));
 chrome.tabs.onUpdated.addListener((id, change) => {
   const job = ownedTabs.get(id);
   if (!job) return;
-  if (change.pinned || change.discarded || (change.url && change.url !== job.url)) {
-    cancel(job, redirectCode(change.url), true);
-  }
+  if (change.pinned || change.discarded) return cancel(job,'tab_changed',true);
+  if (!change.url || (job.isPublic && initialBlank(job,change.url))) return;
+  const issue = navigationIssue(job,change.url);
+  if (issue) cancel(job,issue,true);
+  else if (job.isPublic) job.publicCommitted = true;
 });
 
-function redirectCode(url) {
+function initialBlank(job,url) {
+  // Chrome can briefly expose about:blank before the requested URL commits.
+  // A later navigation back to blank must never allow another injection.
+  return !job.publicCommitted && (!url || url === 'about:blank');
+}
+function navigationIssue(job,url) {
+  if (job.isPublic) return globalThis.deskPublic.navigationIssue(url,job.url);
+  // Chat operations still require exact URLs, even for parameter-only changes.
+  if (url === job.url) return '';
   if (/login|passport|signin/i.test(url || '')) return 'login';
   if (/verify|captcha|challenge/i.test(url || '')) return 'verify';
   return 'tab_changed';
@@ -98,8 +108,8 @@ async function closeOwned(job) {
     if (job.taken) return;
     const t = await chrome.tabs.get(job.tabId);
     if (!owned(job, t) || ownedTabs.get(job.tabId) !== job) return;
-    if (t.url !== job.url && !(t.pendingUrl === job.url && (!t.url || t.url === 'about:blank'))) return;
-    if (t.pendingUrl && t.pendingUrl !== job.url) return;
+    if (t.pendingUrl && navigationIssue(job,t.pendingUrl)) return;
+    if (navigationIssue(job,t.url) && !(t.pendingUrl && initialBlank(job,t.url))) return;
     await chrome.tabs.remove(job.tabId);
   } catch { /* tab already gone */ }
   finally { if (ownedTabs.get(job.tabId) === job) ownedTabs.delete(job.tabId); }
@@ -112,13 +122,18 @@ async function snapshot(job, loading = false) {
     cancel(job, 'tab_changed', true);
     throw Error('tab_changed');
   }
-  if (t.pendingUrl && t.pendingUrl !== job.url) throw Error(redirectCode(t.pendingUrl));
+  const pendingIssue = t.pendingUrl && navigationIssue(job,t.pendingUrl);
+  if (pendingIssue) throw Error(pendingIssue);
+  if (loading && initialBlank(job,t.url)) return false;
+  const issue = navigationIssue(job,t.url);
+  if (issue) throw Error(issue);
+  if (job.isPublic) job.publicCommitted = true;
   // Images or tracking pixels can delay onload even after the chat is visible.
   // Only read-only work may start on the committed document, never on pending navigation.
-  if (t.url === job.url && !t.pendingUrl && (t.status === 'complete' ||
+  if (!t.pendingUrl && (t.status === 'complete' ||
       (job.reading && t.status === 'loading'))) return true;
-  if (loading && (!t.url || t.url === 'about:blank' || t.url === job.url)) return false;
-  throw Error(redirectCode(t.url));
+  if (loading) return false;
+  throw Error(job.isPublic ? 'page_changed' : 'tab_changed');
 }
 
 async function install(job, previous) {
@@ -154,7 +169,7 @@ async function execute(job, request, doc, phase) {
     args:[phase,request]
   });
   ensure(job);
-  if (main?.documentId !== doc || main.frameId !== 0) throw Error('tab_changed');
+  if (main?.documentId !== doc || main.frameId !== 0) throw Error(job.isPublic ? 'page_changed' : 'tab_changed');
   await snapshot(job);
   const value = main.result;
   if (job.isPublic) return globalThis.deskPublic.validate(value,request);
@@ -225,12 +240,17 @@ async function start(p,id,request) {
     result = await Promise.race([run(job,request),job.abort]);
     ensure(job);
   } catch (e) {
-    const code = job.stopped || (['expired','timeout','tab_changed','login','verify','disconnected'].includes(e?.message)
+    const code = job.stopped || (['expired','timeout','tab_changed','page_changed','login','verify','disconnected'].includes(e?.message)
       ? e.message : 'page');
     result = job.attempted ? unknown() : failure(code);
   } finally {
     clearTimeout(timeout);
     cancel(job,'finished');
+  }
+  // An in-page challenge or takeover can precede Chrome's tab event. Leave the
+  // page intact for the user even if the URL still looks like our search.
+  if (isPublic && ['tab_changed','page_changed','login','verify','account','blocked'].includes(result?.code)) {
+    job.taken = true;
   }
   // Retain a replay guard only. Public cards must never enter the cache.
   completed.set(id, {until:job.until+5*60000,result:isPublic ? failure('invalid') : result});
@@ -253,7 +273,7 @@ function handle(p, m) {
     return;
   }
   const request = m.request;
-  if (request?.op === 'ping') return sendToHost(p,{id,result:{connected:true,publicReader:true,version:'1.2.1'}});
+  if (request?.op === 'ping') return sendToHost(p,{id,result:{connected:true,publicReader:true,version:'1.2.4'}});
   for (const [key,item] of completed) if (item.until <= Date.now()) completed.delete(key);
   if (completed.has(id)) return sendToHost(p,{id,result:publicOp(request?.op) ? failure('invalid') : completed.get(id).result});
   if (current) {

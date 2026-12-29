@@ -135,8 +135,6 @@
    try{return JSON.parse(clean)}catch{throw Error('模型结果格式不完整。可以改用其他模型，或手动整理。')}
  }
  const cleanText=(s,n)=>typeof s==='string'?s.trim().replace(/https?:\/\/\S+/ig,'').slice(0,n):'';
- const already=x=>data.people.some(p=>p.name.trim().toLowerCase()===x.name.toLowerCase()||
-   [p.via,p.thread,p.drafts.channel,p.note].join('\n').includes(x.uid));
  const noteLines=x=>x.titles.map((t,i)=>'《'+t+'》'+(x.links[i]?'\n'+x.links[i]:'')).join('\n\n');
  const publicInfo=x=>[x.bio?'主页简介（自述）\n'+x.bio:'',noteLines(x)].filter(Boolean).join('\n\n');
  const safePrompt=s=>String(s||'').replace(/https?:\/\/\S+|[\w.+-]+@[\w.-]+|(?:\+?\d[\s()-]*){7,}/gi,'[已省略]').slice(0,3800);
@@ -150,16 +148,21 @@
    }
    return (await request({op:'ask',provider,prompt,search:false})).body;
  };
- async function open(){
-   const pref=await preferences(),project=data.project;
-   if(!deskAssists.finding()||!project)return;
-   let records=[],query='',topic='',selected=null,rank=pref.rank,draft=pref.draft;
+ async function open(review=false){
+   const project=data.project;
+   if((!review&&!deskAssists.finding())||!project)return;
+   const book=await deskFind.reopen(project);
+   if(data.project!==project)return;
+   if(review&&!book.value.terms){notify('这个选题的找人结果已清空。');return}
+   if(book.check?.single&&!book.value.terms){notify('正在核对主页，结果会保存在左侧。');return}
+   const report=deskReports(data);
+   let records=[],query=book.session?.query||'',topic='',selected=null,rank=preferred('rank'),draft=preferred('draft');
    function page(title,body,handler){
      popup(title,'<div id="route-work" class="routes">'+body+'<div class="route-progress" role="status"></div></div>','',null,true);
      modal.oninput=()=>{if(modalSubmit){modal.dataset.change='1';signal()}};modal.scrollTop=0;
      const root=$('#route-work');
      interactive(root,async(a,button)=>{
-       if(project!==data.project||!deskAssists.finding())throw Error('选题或找人设置已变化，请重新打开。');
+       if(project!==data.project)throw Error('选题已变化，请重新打开。');
        const wait=async(message,job)=>{
          const still=()=>root.isConnected&&modal.open&&project===data.project;
          root.setAttribute('aria-busy','true');
@@ -169,7 +172,7 @@
          try{
            await deskAssists.ensureFind();
            if(!still())return;
-           const r=await job();
+           const r=await job(still,hint);
            return still()?r:undefined;
          }finally{
            if(root.isConnected){root.removeAttribute('aria-busy');hint.textContent='';controls.forEach(el=>el.disabled=false)}
@@ -179,55 +182,194 @@
      });
      return root;
    }
+   // The original brief stays in memory. On a later launch only the saved search terms remain.
+   let edited=book.session?.edited??null;
+   if(!query&&review&&book.value.terms?.[0]!=='本人主页')query=book.value.terms?.join('\n')||'';
+   const profileId=s=>s.match(/^https:\/\/(?:www\.)?xiaohongshu\.com\/user\/profile\/([0-9a-f]{24})\/?(?:\?[^\s]*)?$/i)?.[1]?.toLowerCase();
+   function checkTerms(source,terms){
+     if(!terms.length)throw Error('请填写想找的人、关键词或完整的小红书本人主页。');
+     if(terms.length>8)throw Error('一次最多搜 8 组，请编辑分组后再试。');
+     // Check the whole description too, before any part is sent to Chrome.
+     for(const value of [source,...terms]){
+       const compact=value.normalize('NFKC').replace(/[\s·_()\-.,、/]/g,'');
+       if(/https?:|www\.|xsec_token/i.test(value.normalize('NFKC'))||/[@?&=]|\d{7,}|微信|私信|手机[号码]|邮箱|小红书号|联系方式|wechat/i.test(compact))
+         throw Error('请去掉联系方式或链接。要查看本人主页，请单独粘贴完整的主页地址。');
+     }
+     if(terms.some(s=>Array.from(s).length>80))throw Error('每组搜索词最多 80 字，请分行或缩短后再试。');
+   }
    function lookup(){
-     page((manual()?'手动找人 · ':'帮我找人 · ')+project,
+     const root=page((manual()?'手动找人 · ':'帮我找人 · ')+project,
       '<div class="route-line"><strong>小红书公开页面</strong><span>本机 Chrome</span></div>'+
-      '<label>关键词或本人主页<input id="route-query" maxlength="180" value="'+esc(query)+'" placeholder="例如，AI 陪伴 独立开发"></label>'+
-      notice('只把检索词或主页地址交给小红书。每次最多读取 8 位作者。')+
+      '<label>想找什么人？<textarea id="route-query" rows="2" maxlength="1200" placeholder="写一段描述，输入关键词，或粘贴小红书本人主页">'+esc(query)+'</textarea></label>'+
+      '<section id="route-groups" hidden><div class="route-term-head"><strong id="route-group-count"></strong>'+
+      '<button type="button" id="route-edit">编辑分组</button></div>'+
+      '<div id="route-chips"></div><textarea hidden id="route-terms" aria-label="编辑搜索词，每行一组" rows="3" maxlength="1200"></textarea></section>'+
+      '<p class="hint" id="route-tip"></p>'+
       footer(manual()?'':btn('web','搜公开网页 · Claude Code / Codex','btn'),btn('lookup','读取一次','main')),
       async(a,wait)=>{
         if(a==='web'){assist('leads');return}
-        query=$('#route-query').value.trim();
-        const uid=query.match(/^https:\/\/(?:www\.)?xiaohongshu\.com\/user\/profile\/([0-9a-f]{24})\/?(?:\?[^\s]*)?$/i)?.[1];
-        if(!uid&&(!query||query.length>80||/https?:/i.test(query)))throw Error('请填写 80 字以内的关键词或完整本人主页。');
-        if(uid)return readProfile(uid.toLowerCase(),null,wait);
-        const result=await wait('正在读取公开搜索结果…',()=>request({op:'publicSearch',project,query}));
-        if(!result)return;
-        records=result.items.filter(x=>!already(x));
-        if(!records.length)throw Error(result.items.length?'本页作者都已在名单中。':'本页没有可核实的公开作者。请更换关键词。');
-        showList();
+        query=input.value.trim();
+        const uid=profileId(query);
+        if(uid){records=[];fromList=false;return readProfile(uid,null,wait)}
+        const terms=plan();
+        checkTerms(query,terms);
+        if(book.value.terms&&book.value.done<book.value.terms.length&&
+           !confirm('开始新搜索会替换尚未搜索的词。已找到的人仍留在待审列表里，继续吗？'))return;
+        await startSearch(wait,terms);
       });
-     $('#route-query').focus();
+     const input=$('#route-query'),groups=$('#route-groups'),editor=$('#route-terms'),edit=$('#route-edit'),
+       chips=$('#route-chips'),tip=$('#route-tip'),lookupButton=root.querySelector('[data-route=lookup]');
+     const plan=()=>edited===null?deskSearchTerms.split(input.value):deskSearchTerms.unique(edited.split(/\r?\n/));
+     function refresh(){
+       $('#error').textContent='';
+       const raw=input.value.trim(),uid=profileId(raw),terms=uid?[]:plan(),n=terms.length;
+       const editing=edited!==null;
+       groups.hidden=!!uid||(!editing&&(n===0||(n===1&&terms[0]===raw)));
+       editor.hidden=!editing;chips.hidden=editing;
+       edit.textContent=editing?'恢复自动分组':'编辑分组';
+       $('#route-group-count').textContent='搜索词 · '+n+' 组'+(editing?'（每行一组）':'');
+       if(editing)editor.rows=Math.min(8,Math.max(2,editor.value.split('\n').length));
+       else chips.innerHTML=terms.map(t=>'<span>'+esc(t)+'</span>').join('');
+       tip.textContent=uid?'只读取这位作者的公开主页和笔记，结果留在本机待审。':
+         groups.hidden?'长句会在本机自动分组。也可以每行写一组，每组最多读取 8 位作者。':
+         '只把以上搜索词逐组交给小红书。每组最多读取 8 位作者，重复作者会合并。';
+       if(!uid)tip.textContent+=' 搜索后可继续写稿，结果留在左侧待审。';
+       lookupButton.textContent=uid?'读取主页':n>1?'后台搜索 '+n+' 组':'后台搜索';
+     }
+     input.oninput=()=>{edited=null;refresh()};
+     editor.oninput=()=>{edited=editor.value;refresh()};
+     edit.onclick=()=>{
+       if(edited===null){edited=plan().join('\n');editor.value=edited;refresh();editor.focus()}
+       else{edited=null;refresh()}
+     };
+     if(edited!==null)editor.value=edited;
+     refresh();input.focus();
+   }
+   async function startSearch(wait,terms){
+     const ok=await wait('正在保存搜索词…',async still=>{
+       await deskFind.start(book,terms,terms?{query,edited}:null,still);
+       return true;
+     });
+     if(ok){
+       dismiss(true);
+       notify('已转到后台。可在左侧查看找人进度和待审结果。',4200);
+     }
    }
    async function readProfile(uid,name,wait){
-     const v=await wait('正在核对主页与公开笔记…',()=>request({op:'publicProfile',project,uid}));
-     if(!v)return;
-     const x=v.items[0];
-     if(!x||x.uid!==uid||name&&name!==x.name)throw Error('主页与搜索结果不一致，已停止整理。');
-     if(already(x))throw Error('已在本选题名单中，请查看原记录。');
+     const x=await wait('正在核对主页… 关闭弹窗后结果仍会保存在左侧。',()=>deskFind.readProfile(book,uid,name));
+     if(!x)return;
      selected=x;
      showProfile();
    }
+   function brief(x,withSource=true){
+     const r=report(x),first=r.evidence[0];
+     const item=(label,value)=>'<div><dt>'+label+'</dt><dd>'+value+'</dd></div>';
+     const link=(label,url)=>'<button type="button" class="find-source" data-url="'+esc(url)+'">'+esc(label)+ic('arrow',13)+'</button>';
+     return '<dl class="find-report">'+
+       item('联系',link('作者主页',profile(x.uid))+' '+esc(r.contact))+
+       item('匹配',esc(r.match))+
+       (withSource&&first?item('依据',first.url?link('《'+first.title+'》',first.url):esc('《'+first.title+'》')):'')+
+       item('待核',esc(r.ask))+'</dl>';
+   }
+   let skipped=false,offset=0,ordered=[],fromList=false,returnTop=0;
+   const limit=6;
    function showList(){
-     const entries=records.map((x,i)=>'<div class="route-result"><div><strong>'+esc(x.name)+'</strong>'+
-       (x.reason?'<p>'+esc(x.reason)+'</p>':'')+notice(x.titles.join(' · '))+'</div>'+btn('pick-'+i,'看主页')+'</div>').join('');
-     page('新线索 · '+records.length+' 位作者',notice('已按主页和昵称排除名单中的人。请打开主页核对身份。')+entries+
-       footer(btn('new','换关键词','btn'),manual()?'':btn('rank','预览初筛内容','main')),async(a,wait)=>{
-        if(a==='new')lookup();
-        else if(a==='rank')preview('rank');
-        else if(a.startsWith('pick-')){
-          const x=records[Number(a.slice(5))];if(x)await readProfile(x.uid,x.name,wait);
-        }
-       });
+     fromList=true;
+     const root=page('找人结果 · '+project,'<div id="find-list"></div>',async(a,wait)=>{
+       if(a==='close'){dismiss(true);return}
+       const uidAt=i=>records[Number(i)];
+       const [action,id]=a.split('-'),x=uidAt(id);
+       if(a==='new'){fromList=false;records=[];lookup();return}
+       if(a==='continue'){await startSearch(wait,null);return}
+       if(a==='stop'){deskFind.stop(book);return}
+       if(a==='check'){
+         const targets=records.slice(offset,offset+limit);
+         await wait('正在准备核对公开主页…',async still=>{
+           if(still())deskFind.checkPage(book,targets);
+         });
+         draw();
+         return;
+       }
+       if(a==='rank'){returnTop=modal.scrollTop;preview('rank');return}
+       if(a==='clear'){
+         if(confirm('清空这个选题在本机保存的全部找人结果？已加入的受访者和采访资料会保留。')){
+           await deskFind.clear(book);
+           if(root.isConnected)dismiss(true);
+         }
+         return;
+       }
+       if(a==='skipped'||a==='pending'){skipped=a==='skipped';offset=0;draw();modal.scrollTop=0;return}
+       if(a==='next'||a==='prev'){offset+=a==='next'?limit:-limit;draw();modal.scrollTop=0;return}
+       if(!x)return;
+       if(action==='skip'||action==='restore'){
+         await deskFind.review(book,x.uid,action);
+         if(root.isConnected)draw();
+       }else if(action==='add'&&x.contact!=='declined'){
+         selected=x;editor({});
+       }else if(action==='pick'){
+         returnTop=modal.scrollTop;
+         await readProfile(x.uid,x.name,wait);
+       }
+     });
+     const list=root.querySelector('#find-list');
+     function draw(){
+       if(!list.isConnected||data.project!==project)return;
+       const all=deskFind.rows(book),pending=all.filter(x=>!x.skipped),other=all.filter(x=>x.skipped);
+       const value=book.value,{terms,at,done}=value;
+       if(!terms)return;
+       records=skipped?other:pending;
+       if(!skipped&&ordered.length){
+         const matched=new Set(ordered.map(x=>x.uid));
+         records=[...ordered.flatMap(row=>{
+           const x=pending.find(y=>y.uid===row.uid);return x?[{...x,reason:row.reason}]:[];
+         }),...pending.filter(x=>!matched.has(x.uid))];
+       }
+       offset=Math.min(Math.max(offset,0),Math.max(0,Math.floor((records.length-1)/limit)*limit));
+       const shown=records.slice(offset,offset+limit),checking=book.check,running=!!(book.job||checking),more=done<terms.length;
+       const enabled=deskAssists.finding(),date=new Date(at).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false});
+       const progress=checking?(checking.stop?'核对完这位后停止':'后台核对主页 · '+checking.index+' / '+checking.total):book.job?(book.job.stop?'本组完成后停止':'后台搜索中 · '+(Math.min(done+1,terms.length))+' / '+terms.length):
+         (more?'已暂停 · 完成 '+done+' / '+terms.length+' 组':'已完成 '+done+' 组搜索');
+       const control=checking?(checking.single?'':btn('stop',checking.stop?'正在停止':'停止核对','lite',checking.stop)):book.job?btn('stop',book.job.stop?'正在停止':'本组后停止','lite',book.job.stop):
+         (more?btn('continue','继续搜索','lite',!enabled):'');
+       const unchecked=shown.filter(x=>!x.contact).length;
+       const card=(x,j)=>{
+         const i=offset+j,r=report(x);
+         return '<article class="route-result find-person"><div class="find-person-title"><h3>'+esc(x.name)+'</h3>'+
+           '<span>'+esc(r.label)+'</span></div>'+
+           '<div class="route-matched">'+esc(x.terms.join(' · '))+'</div>'+
+           brief(x)+(x.reason?'<p class="hint">初筛意见　'+esc(x.reason)+'</p>':'')+
+           '<div class="find-decide">'+(skipped?btn('restore-'+i,'放回待审','lite'):
+             btn('skip-'+i,'暂不考虑','btn')+'<div class="fill"></div>'+btn('pick-'+i,'核对主页','lite',!enabled||running)+
+             btn('add-'+i,'加入名单…','main',x.contact==='declined'||!enabled||!!checking))+'</div></article>';
+       };
+       const tabs='<div class="find-tabs">'+btn('pending','待审核 '+pending.length,skipped?'btn':'active')+
+         btn('skipped','暂不考虑 '+other.length,skipped?'active':'btn')+'<div class="fill"></div>'+
+         (!running&&!skipped&&enabled&&unchecked?btn('check','核对本页私信入口（'+unchecked+'）','btn'):'')+
+         (running?'':btn('new','新搜索','btn',!enabled))+'</div>';
+       const navigation=records.length<=limit?'':'<div class="find-pagination">'+btn('prev','上一页','btn',!offset)+
+         '<span>'+(offset+1)+'–'+(offset+shown.length)+' / '+records.length+'</span>'+btn('next','下一页','btn',offset+limit>=records.length)+'</div>';
+       list.innerHTML='<div class="find-overview"><div><strong>'+esc(progress)+'</strong><small>'+esc(date)+' 开始</small>'+
+         '<p>'+esc((book.job&&more?'当前　'+terms[done]:'最近搜索　'+terms.join(' · ')))+'</p></div>'+control+'</div>'+
+         (book.issue?'<p class="route-interrupted" role="status">'+esc(book.issue)+'</p>':'')+
+         (book.checkIssue?'<p class="route-interrupted" role="status">'+esc(book.checkIssue)+'</p>':'')+
+         notice(enabled?'结果仅保存在本机。关闭弹窗不影响进度，核对主页不会发消息。':'已关闭找人。可查看、整理旧结果，继续搜索或加入名单前请先打开找人开关。')+
+         tabs+(shown.length?shown.map(card).join(''):notice(skipped?'暂时没有搁置的作者。':running?'正在等待搜索结果，可以先去写稿。':'暂时没有待审核的作者。'))+
+         navigation+'<div class="find-foot">'+btn('clear','清空找人结果','btn',running)+'<div class="fill"></div>'+
+         (!manual()&&!skipped&&records.length&&records.length<=64&&enabled&&!running?btn('rank','预览初筛内容','lite'):'')+
+         btn('close','稍后再看','lite')+'</div>';
+     }
+     list.refreshResults=s=>{if(s===book&&!root.hasAttribute('aria-busy'))draw()};
+     draw();modal.scrollTop=returnTop;returnTop=0;
    }
    function showProfile(){
      const x=selected;
-     page(x.name+' · 主页资料',doc('核对小红书主页',profile(x.uid))+
+     page(x.name+' · 主页资料',brief(x,false)+
       (x.bio?notice(x.bio):notice('未读取到可用简介。'))+
       x.titles.map((t,i)=>x.links[i]?doc(t,x.links[i]):notice(t)).join('')+
-      notice('笔记标题和本人自述仅供核查。请确认身份，再保存为候选人。')+
-      footer(btn('back','返回','btn'),btn('manual','手动整理'),manual()?'':btn('draft','预览整理和邀约','main',!x.titles.length&&!x.bio)),async a=>{
-        if(a==='back'){if(records.length)showList();else lookup()}
+      notice('笔记标题和本人自述仅供核查。保存前请确认对方身份。')+
+      footer(btn('back','返回','btn'),x.contact==='declined'?'':btn('manual','加入名单…','lite'),
+        manual()||x.contact==='declined'?'':btn('draft','预览整理和邀约','main',!x.titles.length&&!x.bio)),async a=>{
+        if(a==='back'){if(fromList)showList();else lookup()}
         if(a==='manual')editor({});
         if(a==='draft')preview('draft');
       });
@@ -262,7 +404,7 @@
             if(Number.isInteger(n)&&n>=1&&n<=records.length&&!picked.has(n))picked.set(n,{...records[n-1],reason:cleanText(row.reason,220)});
           }
           if(!picked.size)throw Error('未找到匹配编号，原名单未变。');
-          records=[...picked.values(),...records.filter((r,i)=>!picked.has(i+1))];showList();
+          ordered=[...picked.values(),...records.filter((r,i)=>!picked.has(i+1))];offset=0;returnTop=0;showList();
         }else{
           if(!value||typeof value!=='object'||!value.invite||!value.summary)throw Error('没有收到完整草稿，请返回后手动整理。');
           editor(value);
@@ -271,28 +413,33 @@
      modal.querySelector('[name=route-context]').maxLength=1000;
    }
    function editor(value){
-     const x=selected,snapshot=data;
-     const details=[cleanText(value.summary,1500),'小红书主页 · '+new Date().toLocaleDateString('zh-CN'),profile(x.uid),publicInfo(x)].filter(Boolean).join('\n\n');
-     popup('审核候选人 · '+x.name,notice('核对公开资料和邀约。保存后仍为待约访，不会发消息。')+
+     const x=selected,snapshot=data,r=report(x);
+     if(x.contact==='declined')throw Error('作者已明确谢绝联系。');
+     const details=[cleanText(value.summary,1500),'小红书主页 · '+new Date().toLocaleDateString('zh-CN'),profile(x.uid),'匹配依据　'+r.match,'待核实　'+r.ask,publicInfo(x)].filter(Boolean).join('\n\n');
+     popup('审核候选人 · '+x.name,brief(x)+notice('确认后才加入受访者名单，不会发送消息。')+
        categoryField('')+field('身份与机构','role','请核实对方身份',true,500)+area('采访切口','note',cleanText(value.note,500),2)+
        area('公开资料和来源','research',details,6)+area('采访邀约 · 可留空','invite',cleanText(value.invite,2600),6),
-       '存为待约访',async f=>{
+       '确认加入名单',async f=>{
          if(snapshot!==data)throw Error('名单有变化，请刷新后核对。');
          await deskAssists.ensureFind();
          const cat=chosenCategory(f);if(!cat)throw Error('请选择受访者分类。');
-         const result=await request({op:'xhsCandidate',project,rev:snapshot.rev,cat,newCategory:f.cat===CREATE_CAT,
-          name:x.name,profile:profile(x.uid),channel:'已通过 Chrome 核对公开主页，发信前请再次确认身份。',role:f.role,note:f.note,
+         const result=await request({op:'xhsCandidate',project,scope:book.scope,rev:snapshot.rev,cat,newCategory:f.cat===CREATE_CAT,
+          name:x.name,profile:profile(x.uid),channel:r.contact.replace('可点「核对主页」查看。','')+' 发信前请再次确认身份。',role:f.role,note:f.note,
           research:f.research,invite:f.invite});
+         let cleanup='';
+         if(book.value.records?.some(row=>row.uid===x.uid)){
+           try{await deskFind.review(book,x.uid,'remove')}catch{cleanup='待审列表未能更新，请刷新。'}
+         }
          try{
            const latest=await request({op:'state',project});
-           adopt(latest,result.added,'invite');notify('已存为待约访，没有发消息。');
+           adopt(latest,result.added,'invite');notify('已加入受访者名单，未发送消息。'+cleanup);
          }catch{notify('候选人已保存，请刷新查看。不要重复添加。',6000)}
        },true);
      modal.querySelector('[name=role]').value=cleanText(value.role,500);
      modal.oninput=()=>{modal.dataset.change='1';signal()};
      setupCategory();
    }
-   lookup();
+   if((review||book.job||book.check)&&book.value.terms)showList();else lookup();
  }
  window.deskRouting={init,manual,preferred,labels,isDomestic,webEngines,canSearch,settings,open,preferences,runModel,safePrompt};
 })();

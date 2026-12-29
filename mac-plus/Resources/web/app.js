@@ -22,6 +22,10 @@ const icons={
  next:'M3 11 21 3l-7 18-3-8-8-2ZM11 13 21 3',check:'M4 12.5 9 18 20 6',
  copy:'M8 8h13v13H8zM4 16H3V3h13v1',
  spark:'m10 4 1.5 5.6L17 12l-5.5 2.3L10 20l-2-5.7L3 12l5-2.4L10 4ZM19 2v6m-3-3h6M19 16v5m-2.5-2.5h5',
+ columns:'M4 4h16a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1ZM9 4v16M15 4v16',
+ palette:'M12 3a9 9 0 1 0 0 18c1.4 0 2-.9 2-1.9 0-1.3-1-1.6-1-2.7 0-1 .8-1.7 1.9-1.7H17a4 4 0 0 0 4-4.2C21 6.300 17 3 12 3ZM7.500 11.500v.1M10 7.500v.1M14.500 7.500v.1',
+ tarot:'M6.500 3h11A1.500 1.500 0 0 1 19 4.500v15a1.500 1.500 0 0 1-1.500 1.500h-11A1.500 1.500 0 0 1 5 19.500v-15A1.500 1.500 0 0 1 6.500 3ZM12 7.200c.5 3 1.300 3.900 4 4.800-2.700.9-3.500 1.800-4 4.800-.5-3-1.300-3.900-4-4.800 2.700-.9 3.500-1.800 4-4.800Z',
+ outline:'M4 6h2M10 6h10M4 12h2M10 12h10M4 18h2M10 18h10',
  edit:'M4 16 16 4a2.8 2.8 0 0 1 4 4L8 20l-5 1 1-5Zm10-10 4 4M3 21h18',
 };
 const ic=(key,size=16)=>`<svg aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 24 24"><path d="${icons[key]||''}"/></svg>`;
@@ -55,6 +59,11 @@ function rosterBuckets(people){
 }
 function rosterMatches(p,q){
   return !q||[p.name,p.role,p.via,p.drafts.cat,p.drafts.channel,p.drafts.aliases].join(' ').toLowerCase().includes(q);
+}
+// Appointments and work due (such as providing an outline) can coexist.
+function rosterByProgress(people,key){
+  if(key==='booked')return people.filter(p=>window.deskToday.active(p)&&p.time);
+  return window.deskRoster.filter(people,key);
 }
 function rosterFirst(people){
   const rows=rosterBuckets(people);
@@ -106,7 +115,7 @@ async function saveWithRevision(p,base){
   try{return await send(base?.rev)}
   catch(err){
     // Rebase only an explicit revision rejection. Never repeat an ambiguous write.
-    if((p.op==='add'&&p.cat)||!base?.project||!err.message.startsWith('已有更新。')||!['record','undoPhase','write','add','brief'].includes(p.op))throw err;
+    if((p.op==='add'&&p.cat)||!base?.project||!err.message.startsWith('已有更新。')||!['record','undoPhase','write','add','brief','leads','material'].includes(p.op))throw err;
   }
   const current=await request({op:'state',project:base.project});
   const before=id=>base.people.find(x=>x.id===id);
@@ -117,6 +126,10 @@ async function saveWithRevision(p,base){
       a.stop===b.stop&&a.pending===b.pending&&JSON.stringify(a.history)===JSON.stringify(b.history);
   };
   const a=before(p.id),b=after(p.id);
+  if(p.op==='material'){
+    const field=p.doc||'material',[,{name}]=Object.entries(topicDocs).find(([,d])=>d.field===field);
+    if(JSON.stringify(base[field])!==JSON.stringify(current[field]))throw Error(name+'已在别处修改。请先复制当前文字，再刷新核对。');
+  }
   if(p.op==='brief'&&base.card!==current.card)throw Error('选题卡有新修改。请保留当前文字，再刷新查看。');
   if(p.op==='write'){
     if(!a||!b||a.name!==b.name||a.stop!==b.stop||a.pending!==b.pending)throw Error('受访者状态有变化。请先保留当前文字，刷新后核对。');
@@ -174,7 +187,7 @@ function pick(id,prefer=''){
 }
 function adopt(d,target='',prefer=''){
   if(data?.project!==d.project){
-    search='';category='';expanded=false;collapsed=new Set(['deferred']);library.reset();rosterLast.clear();
+    search='';category='';expanded=false;collapsed=new Set(['deferred']);library.reset();window.deskDeep?.reset();rosterLast.clear();
     rosterScope=d.people.length&&d.people.every(p=>rosterOf(p)==='relays')?'relays':'people';
   }
   data=d;
@@ -193,6 +206,7 @@ function render(){
   $('#top').innerHTML=`<div class="brand">${ic('brand',33)}采访台</div><div class="divider"></div>
     <button type="button" class="story" data-do="switch"><span>${esc(data.title||'选择选题')}</span>${ic('down')}</button>
     <div class="fill"></div><div class="tools">
+      ${data.project?b('deep','深度','columns','lite','并排打开几份文档，专心对照和写作'):''}
       <div class="tool-pair" id="sync-tools" role="group" aria-label="同步与刷新">
         ${b('refresh','','refresh','icon','刷新本机记录')}
       </div>
@@ -205,12 +219,15 @@ function render(){
     </div>`;
   $('#names').innerHTML=`<div class="listTop"><h2>采访名单</h2><div class="fill"></div>${b('ai-routes','工作模式','controls','route-settings')}
     ${data.project?b('add','','plus','icon add','添加联系人'):''}</div>
+    ${data.project?'<button type="button" id="today" data-do="today" aria-haspopup="dialog"></button>':''}
     ${data.project?`<div id="roster-tabs" role="group" aria-label="联系人身份">
       ${Object.entries(rosterLabels).map(([scope,label])=>
         `<button type="button" data-do="roster-switch" data-scope="${scope}" aria-controls="groups">${label} <span></span></button>`).join('')}
     </div>`:''}<div class="search">${ic('search')}
-    <input id="search" placeholder="搜人名、团队或渠道" type="search" value="${esc(search)}" aria-label="搜人名、团队或渠道"><div id="facets"></div></div>
+    <input id="search" placeholder="搜人名、团队或渠道" type="search" value="${esc(search)}" aria-label="搜人名、团队或渠道" aria-describedby="search-owner"><div id="facets"></div></div>
+    <div id="search-owner" role="status" hidden></div>
     <div id="groups"></div>${data.project?'<div id="desk-assists" role="group" aria-label="选题工具"></div>':''}${data.links.length?`<div class="recfoot">${data.links.slice(0,3).map(l=>doc(l.label.includes('通讯录')?'约访通讯录':l.label.includes('采访准备')?'采访准备稿':l.label,l.url)).join('')}</div>`:''}`;
+  $('#search').onkeydown=window.deskToday.searchKey;
   $('#search').oninput=e=>{
     search=e.target.value;
     if(!person()){
@@ -226,6 +243,7 @@ function render(){
   window.mountPhone?.();
   window.mountConnect?.();
   library.refresh();
+  window.deskDeep?.refresh();
   window.deskSticky?.mount();
 }
 const moreButton=id=>[...document.querySelectorAll('[data-more]')].find(el=>el.dataset.more===id);
@@ -313,6 +331,7 @@ async function markPerson(el){
   // A revision retry can include unrelated edits made on another device.
   const comparable=p=>p&&JSON.stringify({...p,drafts:{...p.drafts,roster:''}});
   if(comparable(old)!==comparable(person())&&!isDirty()&&!editingBio)view();
+  window.deskToday.next(person());
   rosterIndicator();
   const next=moreButton(id)||$('#groups [data-fold="deferred"]');
   if(next&&document.activeElement===document.body){
@@ -329,7 +348,7 @@ function list(){
   const scope=progressKey(category);
   rosterTabs();
   const people=rosterMembers().filter(p=>(!category||scope||(p.drafts.cat||NO_CAT)===category)&&rosterMatches(p,q));
-  const rows=scope?{[scope]:window.deskRoster.filter(people,scope)}:rosterBuckets(people);
+  const rows=scope?{[scope]:rosterByProgress(people,scope)}:rosterBuckets(people);
   $('#groups').innerHTML=Object.entries(groups).map(([g,groupName])=>{
     const title=g==='starred'?'星标'+rosterLabels[rosterScope]:groupName;
     const pool=rows[g];
@@ -344,21 +363,24 @@ function list(){
       return `<div class="roster-row">
         <button type="button" data-person="${esc(p.id)}" data-group="${p.group}" data-color="${data.people.indexOf(p)%3}" class="person ${who===p.id?'active':''}" aria-pressed="${p.id===who}">
           <span class="letter">${esc([...p.name][0])}${star}</span><span class="desc"><strong title="${esc(p.name)}">${esc(p.name)}</strong><small title="${esc(info)}">${esc(info)}</small>
-          ${label?`<span class="status" title="${esc(label)}">${esc(label)}</span>`:''}</span>
+          ${label?`<span class="status" title="${esc(label)}">${esc(label)}</span>`:''}
+          ${p.time&&window.deskToday.active(p)?`<span class="roster-time" title="${esc(p.time)}">${esc(p.time)}</span>`:''}</span>
         </button>
         <button type="button" class="roster-more" data-do="more" data-more="${esc(p.id)}" title="${esc(p.name)}的更多操作" aria-label="${esc(p.name)}的更多操作" aria-haspopup="menu" aria-controls="roster-menu" aria-expanded="false"><svg width="18" height="16" viewBox="0 0 18 16" aria-hidden="true"><circle cx="3" cy="8" r="1.5"/><circle cx="9" cy="8" r="1.5"/><circle cx="15" cy="8" r="1.5"/></svg></button>
       </div>`;
     }).join(''));
   }).join('')||`<div class="empty">${q||category?'没有找到匹配的人':'暂无'+rosterLabels[rosterScope]}</div>`;
   $('#groups').scrollTop=scrolly;
+  window.deskToday.paint();
 }
 function view(){
   if(draftEditor?.dirty())throw Error('正在保存文字，请稍后再切换。');
   unmountDraft();
-  if($('#library')){$('#work').replaceChildren();return}
+  if($('#library')||$('#deep')){$('#work').replaceChildren();return}
   const p=person();
   $('#context').innerHTML='';
   if(!p){
+    context();
     if(data.project&&search.trim()){
       $('#work').innerHTML=`<div class="empty">${ic('search',34)}<h2>没有匹配的${rosterLabels[rosterScope]}</h2><p>可以更换关键词，或切换左侧名单。</p></div>`;
       return;
@@ -374,13 +396,23 @@ function view(){
     return;
   }
   const activeTab=tab==='private'?'research':tab;
-  $('#work').innerHTML=`<div class="hero"><div><h1>${esc(p.name)}</h1>
+  $('#work').innerHTML=`<div class="hero"><div class="hero-id"><h1>${esc(p.name)}${b('edit-person','','edit','icon hero-edit','编辑受访者信息')}</h1>
     <p class="role">${esc([p.role,p.via&&p.via.length<30?p.via:'',p.drafts.cat].filter(Boolean).join('　·　')||'身份待核实')}</p></div>
     ${b('recordings',isManual()?'转写稿':'录音转写/整理',isManual()?'doc':'wave','btn')}
     ${b('record',p.stop?'补充记录':'记进展','plus','lite')}</div>
-    <div class="tabs">${['invite','outline','research'].map(k=>`<button type="button" data-tab="${k}" class="${k===activeTab?'active':''}" aria-pressed="${k===activeTab}">${tabs[k]}</button>`).join('')}</div>
+    <div class="tabs">${['invite','outline','research'].map(k=>`<button type="button" data-tab="${k}" class="${k===activeTab?'active':''}" aria-pressed="${k===activeTab}">${tabs[k]}</button>`).join('')}${rosterOf(p)==='people'?b('follow-review','什么没问','','gap-launch','对照采访、访纲和选题，查看我的问法'):''}</div>
     <div id="draft"></div><div id="bar"></div>`;
   rosterIndicator();
+  // The name and the role open the form; the pencil is its keyboard and screen reader entry.
+  for(const part of document.querySelectorAll('#work .hero-id>*')){
+    part.title='点击编辑姓名、身份、分类和渠道';
+    part.onclick=e=>{
+      if(e.target.closest('button')||String(getSelection()))return;
+      const edit=$('#work .hero-edit');
+      edit.dataset.focus=part.matches('.role')?'role':'name';
+      edit.click();
+    };
+  }
   if(tab==='chat'&&window.mountConversation){context();$('#work').scrollTop=0;return}
   draft();context();$('#work').scrollTop=0;
 }
@@ -400,34 +432,8 @@ function bodyText(row,body,runs,q='',comments=row.comments||[],offset=0){
   }
   return html+styled(body.slice(start),start);
 }
-// Recognise transcript labels, never infer speakers from the words in a turn.
-// Every offset below refers to the original UTF-16 text, including line breaks.
-const turnStamp=/^(?:\[(?:\d{1,2}:)?\d{1,3}:[0-5]\d(?:[.,]\d{1,3})?\]|【(?:\d{1,2}:)?\d{1,3}:[0-5]\d】|(?:\d{1,2}:)?\d{1,3}:[0-5]\d(?=\s|$))/;
-const numberedVoice=/^(?:说话人|发言人|讲话人|speaker)\s*[_-]?\s*(?:\d{1,5}|[a-z甲乙丙丁一二三四五六七八九十])$/i;
-const roleVoice=/^(?:采访者|采访人|采访方|提问者|记者|主持人|受访者|受访人|被采访者|嘉宾|问|答|Q|A|Interviewer|Interviewee|Host|Guest)(?:\s*\d{1,3})?$/i;
-const voiceKey=s=>s.normalize('NFKC').replace(/\s+/g,'').toLowerCase();
-function voiceHeader(line,person){
-  const lead=line.length-line.trimStart().length;
-  const text=line.slice(lead);
-  const stamp=text.match(turnStamp)?.[0]||'';
-  const rest=text.slice(stamp.length).trimStart();
-  const header=rest.match(/^([^：:\n]{1,32}?)[：:]/);
-  const timed=!stamp&&rest.match(/^((?:说话人|发言人|讲话人|speaker)\s*[_-]?\s*[a-z0-9甲乙丙丁一二三四五六七八九十]{1,5})\s+(\[?(?:\d{1,2}:)?\d{1,3}:[0-5]\d\]?)(?:[：:]|(?=\s|$))/i);
-  const prefix=timed||header;
-  if(!prefix)return;
-  const label=prefix[1].trim(),key=voiceKey(label);
-  if(!key||/^(?:说话人未区分|未区分|未知|未知说话人|unknown|备注|笔记|要点|提纲|关键词|时间|地点|待核实|问题|小结|注)$/i.test(key))return;
-  if(!numberedVoice.test(label)&&!roleVoice.test(label)&&key!==person){
-    if(!stamp||!/^\p{L}[\p{L}\p{M} .·'’\-]{0,23}$/u.test(label))return;
-  }
-  const end=line.length-rest.length+prefix[0].length;
-  return {key,stampEnd:stamp?lead+stamp.length:0,end,alone:!line.slice(end).trim()};
-}
-// Keep real line breaks in the text nodes, including those between layout
-// blocks. Stored offsets, highlights, selection and copy use the same UTF-16 text.
-function continuedVoice(line,header){
-  return !!line?.trim()&&!header&&!/^\s*(?:【|#|•|关键词[：:]|笔记[：:]|备注[：:])/.test(line);
-}
+// All speaker labels are visual. Keep every offset in the original text.
+const speakers=window.deskSpeakers;
 function turnText(row,body,runs,q,comments,start,stop,header){
   const paint=(a,b)=>bodyText(row,body.slice(a,b),runs,q,comments,a);
   if(!header)return paint(start,stop);
@@ -438,20 +444,32 @@ function turnText(row,body,runs,q,comments,start,stop,header){
   return (stampEnd?'<span class="speaker-time">'+paint(start,start+stampEnd)+'</span>':'')+
     '<span class="speaker-label">'+paint(start+stampEnd,start+end)+'</span>'+paint(start+end,stop);
 }
-function libraryBody(row,body,runs,q='',comments=row.comments||[],asParts=false){
-  if(row.tab!=='interview')return bodyText(row,body,runs,q,comments);
-  const person=voiceKey(row.name||''),lines=body.split('\n'),voices=new Map();
-  const headers=lines.map(line=>voiceHeader(line,person));
-  const blocked=body.length>=1800&&lines.length>1;
-  if(!blocked&&!headers.some(Boolean))return bodyText(row,body,runs,q,comments);
+function libraryBody(row,body,runs,q='',comments=row.comments||[],asParts=false,paragraphs=false){
+  const interview=row.tab==='interview';
+  if(!body||(!interview&&!paragraphs))return bodyText(row,body,runs,q,comments);
+  const lines=body.split('\n'),voices=new Map(),headings=new Set();
+  // Headings and their colons never participate in dialogue detection.
+  if(interview&&runs.some(r=>r[2]&384)){
+    let at=0,r=0;
+    for(let i=0;i<lines.length;i++){
+      const end=at+lines[i].length;
+      while(r<runs.length&&runs[r][1]<=at)r++;
+      for(let k=r;k<runs.length&&runs[k][0]<end;k++)if(runs[k][2]&384){headings.add(i);break}
+      at=end+1;
+    }
+  }
+  const rows=interview?speakers.scan(lines,row.name||'',headings):[];
+  const blocked=paragraphs||body.length>=1800&&lines.length>1;
+  if(!blocked&&!rows.some(h=>h.key))return bodyText(row,body,runs,q,comments);
   const segments=[];
-  let offset=0;
+  let offset=0,voice=null;
   for(let i=0;i<lines.length;i++){
     const start=offset;
-    let header=headers[i],id,hue;
+    const info=rows[i];
+    let header=info?.key?info:null,id,hue;
     offset+=lines[i].length+1;
     if(header?.alone){
-      if(continuedVoice(lines[i+1],headers[i+1]))offset+=lines[++i].length+1;
+      if(rows[i+1]?.flow==='speech')offset+=lines[++i].length+1;
       else header=null;
     }
     if(header){
@@ -459,12 +477,20 @@ function libraryBody(row,body,runs,q='',comments=row.comments||[],asParts=false)
       id=voices.get(header.key);
       hue=[262,165,34,210,340,82][id]??Math.round(id*137.508%360);
     }
-    segments.push({start,stop:offset-1,header,id,hue});
+    const seg={start,stop:offset-1,header,id,hue};
+    segments.push(seg);
+    if(!interview)continue;
+    if(header){voice=seg;continue}
+    // Paragraphs right below a turn still belong to it. A blank line, a heading
+    // or a marker line ends the turn, and an editor's note is nobody's voice.
+    const flow=info.flow;
+    if(flow==='end')voice=null;
+    else if(flow==='speech'&&voice){seg.more=true;seg.id=voice.id;seg.hue=voice.hue}
   }
   // Runs are normalized and sorted. Pass only the runs that touch this
   // paragraph to the formatter, even on a structural edit or initial load.
   let first=0;
-  const parts=segments.map(({start,stop,header,id,hue},i)=>{
+  const parts=segments.map(({start,stop,header,id,hue,more},i)=>{
     while(first<runs.length&&runs[first][1]<=start)first++;
     let limit=first;
     while(limit<runs.length&&runs[limit][0]<=stop)limit++;
@@ -472,12 +498,12 @@ function libraryBody(row,body,runs,q='',comments=row.comments||[],asParts=false)
     let text=turnText(row,body,local,q,comments,start,stop,header);
     const br=stop<body.length?bodyText(row,'\n',local,q,comments,stop):'';
     if(blocked)text+=br||(!text?'<br>':'');
-    if(header){
+    if(header||more){
       let style='--voice-hue:'+hue;
       const prev=segments[i-1],next=segments[i+1];
-      if(prev?.header)style+=';--above-hue:'+prev.hue;
-      if(next?.header)style+=';--below-hue:'+next.hue;
-      text='<span class="'+(blocked?'paper-part ':'')+'speaker-turn" data-speaker="'+id+'" style="'+style+'">'+text+'</span>';
+      if(prev?.hue!=null)style+=';--above-hue:'+prev.hue;
+      if(next?.hue!=null)style+=';--below-hue:'+next.hue;
+      text='<span class="'+(blocked?'paper-part ':'')+(more?'speaker-more':'speaker-turn')+'" data-speaker="'+id+'" style="'+style+'">'+text+'</span>';
     }else if(blocked)text='<span class="paper-part">'+text+'</span>';
     return blocked?text:text+br;
   });
@@ -486,17 +512,23 @@ function libraryBody(row,body,runs,q='',comments=row.comments||[],asParts=false)
 // One edit within a paragraph leaves the global voice palette intact unless
 // the speaker identity, timestamp-only pairing, or a neighbour's role changes.
 function libraryPart(row,body,runs,q,comments,{start,oldText,text,speaker}){
-  const person=voiceKey(row.name||'');
-  const oldLines=oldText.split('\n'),lines=text.split('\n');
-  const old=voiceHeader(oldLines[0],person),now=voiceHeader(lines[0],person);
-  if(old?.key!==now?.key||old?.alone!==now?.alone)return;
-  if(lines.length===2){
-    if(!speaker||!now?.alone||!continuedVoice(lines[1],voiceHeader(lines[1],person)))return;
-  }else if(lines.length!==1||speaker!==!!(now&&!now.alone))return;
-  if(!speaker&&start&&continuedVoice(text,now)!==continuedVoice(oldText,old)){
-    const prev=body.slice(body.lastIndexOf('\n',start-2)+1,start-1);
-    if(voiceHeader(prev,person)?.alone)return;
+  if(row.tab!=='interview'){
+    const stop=start+text.length;
+    return bodyText(row,text,runs,q,comments,start)+(stop<body.length?bodyText(row,'\n',runs,q,comments,stop):!text?'<br>':'');
   }
+  const owner=speakers.key(row.name||'');
+  const oldLines=oldText.split('\n'),lines=text.split('\n');
+  if(oldLines.length!==lines.length||lines.length>2)return;
+  const now=speakers.line(lines[0],owner);
+  // A changed name or boundary can promote/demote names elsewhere. Ordinary
+  // typing inside a turn needs no transcript scan or replacement of its peers.
+  for(let i=0;i<lines.length;i++){
+    const prev=speakers.line(oldLines[i],owner),next=i?speakers.line(lines[i],owner):now;
+    if(prev.key!==next.key||prev.explicit!==next.explicit||prev.alone!==next.alone||
+       prev.role!==next.role||prev.asks!==next.asks||prev.flow!==next.flow||
+       (prev.flow==='end'&&!prev.key&&!!oldLines[i].trim()!==!!lines[i].trim()))return;
+  }
+  if(speaker&&(!now.key||now.alone!==(lines.length===2)))return;
   const stop=start+text.length;
   const inner=turnText(row,body,runs,q,comments,start,stop,speaker?now:null);
   return inner+(stop<body.length?bodyText(row,'\n',runs,q,comments,stop):!inner?'<br>':'');
@@ -504,10 +536,11 @@ function libraryPart(row,body,runs,q,comments,{start,oldText,text,speaker}){
 function unmountDraft(){
   draftEditor?.dispose();draftEditor=null;
 }
-function isDirty(){return !!(draftEditor?.dirty()||library.dirty())}
+function isDirty(){return !!(draftEditor?.dirty()||library.dirty()||window.deskDeep?.dirty())}
 async function saveEdit(){
   await window.deskSticky?.flush();
   await library.flush();
+  await window.deskDeep?.flush();
   await draftEditor?.flush();
   if(isDirty())throw Error('请先完成当前输入。');
 }
@@ -527,7 +560,7 @@ function draft(){
   };
   // The four shared documents show their comments in the library only.
   // Keep the anchors in the editor state so edits here still move them.
-  const paint=(row,body,runs,comments)=>bodyText(row,body,runs,'',internal?[]:comments);
+  const paint=(row,body,runs,comments,asParts)=>libraryBody(row,body,runs,'',internal?[]:comments,asParts);
   const container=$('#draft');
   container.innerHTML=`${internal?profileSwitcher(mode):''}
     ${locked?'':window.deskPaper.toolbar}
@@ -555,15 +588,20 @@ function draft(){
     return;
   }
   container.querySelector('.paper-info').append(container.querySelector('#lib-save'));
-  const live=()=>container.isConnected&&!$('#library')&&who===p.id&&mode===(tab==='research'?bioMode:tab);
+  const live=()=>container.isConnected&&!$('#library')&&!$('#deep')&&who===p.id&&mode===(tab==='research'?bioMode:tab);
+  // Emptying a page saves like any other edit. Until new text arrives, remember who
+  // wrote the old lines, so that an undo does not credit AI notes to the reporter.
+  let emptied=null;
   async function persist(row,snapshot){
     await window.deskSticky?.flush();
     if(!live())throw Error('当前稿件已变化，请先保留修改。');
     const current=person(),base=data;
-    if(!snapshot.body.trim()&&!snapshot.clear)throw Error('不会自动清空整篇。可撤销或确认清空。');
-    const change=snapshot.clear?
-      {body:'',clear:true,formats:'',expectedFormats:current.drafts['formats_'+mode]||''}:
-      window.deskDraftPatch(current.drafts,mode,snapshot.body,snapshot.runs,snapshot.comments);
+    const stored=current.drafts,expectedFormats=stored['formats_'+mode]||'';
+    const empty=!snapshot.body.trim(),before=!stored[mode]&&emptied;
+    if(empty&&!stored[mode])return;
+    const change=empty?{body:'',clear:true,formats:'',expectedFormats}:
+      window.deskDraftPatch(before||stored,mode,snapshot.body,snapshot.runs,snapshot.comments);
+    if(before&&!empty){delete change.formatOnly;change.expectedFormats=expectedFormats}
     if(change.formatOnly&&change.formats===change.expectedFormats)return;
     inFlight=write({op:'write',id:row.id,tab:mode,...change});
     let d;
@@ -571,42 +609,104 @@ function draft(){
     const saved=d.people.find(x=>x.id===row.id)?.drafts;
     if(!live()||base!==data||d.project!==base.project||!saved||(saved[mode]||'')!==change.body)
       throw Error('保存结果有变化，请先保留修改，再刷新核对。');
+    emptied=empty?stored:null;
     data=d;
     context();list();
   }
-  draftEditor=window.deskPaper.mount({root:container,entries:[row],save:persist,onEdit:info,allowClear:true,
-    paint,showComments:!internal});
+  draftEditor=window.deskPaper.mount({root:container,entries:[row],save:persist,onEdit:info,
+    paintPart:(row,body,runs,comments,part)=>libraryPart(row,body,runs,'',internal?[]:comments,part),
+    paint,showComments:!internal,showTidy:true,checkTidy:(row,next,whole)=>{
+      // Every changed line would be credited to the reporter from here.
+      if(whole&&internal&&/[au]/.test(person().drafts['origins_'+mode]||''))
+        throw Error('这一栏混有 AI 资料，请到资料库里分别整理。');
+    }});
 }
 function timeline(p,all=false){
   const records=p.history.slice().reverse();
   return `<div class="logList">${(all?records:records.slice(0,3)).map(h=>`<div class="logline"><div class="row"><span>${esc(h.event)}${h.via?' · '+esc(h.via):''}</span><time>${esc(h.logged.slice(5,10).replace('-','/'))}${all?' '+esc(h.logged.slice(11,16)):''}</time></div>
     ${h.note||h.when||h.next?`<p>${esc([h.when,h.note,all&&h.next?'下一步 · '+h.next:''].filter(Boolean).join('　'))}</p>`:''}</div>`).join('')}</div>`;
 }
-function quickEvent(p,invite){
-  if(p.stop)return p.stop==='暂停'?'恢复':'';
-  if(p.pending||p.group==='pool')return '';
-  if(p.asked&&p.outline!=='已发')return '访纲已发';
-  if(p.time)return p.phase?'已完成':'初访已完成';
-  if(p.label==='初访已完成')return '准备追访';
-  if(p.label==='准备追访')return '时间已约';
-  if(p.group==='wait')return '收到回复';
-  if(p.group==='ref')return '备注';
-  if(p.reply)return ['同意采访','另约时间'].includes(p.reply)?'时间已约':'备注';
-  return invite==='有草稿'?'邀约已发':'已联系';
+// Two documents belong to the topic instead of a person: its public material and the
+// article itself. They are kept beside the drafts under reserved keys, so sync and
+// backups carry them.
+const topicDocs={
+  topic:{id:'__desk_material__',field:'material',name:'选题公开资料',note:'和选题有关，不属于某位受访者',
+    hint:'在这里写或直接粘贴：报道、数据、法规、论文，把来源网址单独放一行。Markdown 会自动整理成标题和列表。'},
+  story:{id:'__desk_story__',field:'story',name:'稿子',note:'这个选题的稿子',hint:'在这里写稿。'}
+};
+const TOPIC=topicDocs.topic.id,topicName=topicDocs.topic.name;
+function topicRow(from=data,tab='topic'){
+  const {id,field,name}=topicDocs[tab],d=from[field]||{};
+  return {id,tab,source:'mine',name,role:'',category:'',body:(d.research||'').replace(/\r\n?/g,'\n'),
+    runs:window.deskDraftRuns(d,'research'),comments:window.deskDraftComments(d,'research')};
+}
+// Unlike a person's notes, these pages may start empty and may be emptied again.
+// Resolves to true when something was written.
+async function saveTopic(row,{body,runs,comments}){
+  const base=data,{field}=topicDocs[row.tab],same=(a,b)=>['body','runs','comments'].every(k=>JSON.stringify(a[k])===JSON.stringify(b[k]));
+  if(!same(topicRow(base,row.tab),row))throw Error('这份资料已在别处修改。请先复制当前文字，再刷新核对。');
+  const next=body.trim(),lead=body.length-body.trimStart().length,stored=base[field]||{};
+  const shift=list=>list.map(([a,b,v])=>[Math.max(0,a-lead),Math.min(next.length,b-lead),v]).filter(([a,b])=>a<b);
+  if(!next&&!row.body)return false;
+  const patch=next?window.deskDraftPatch(stored,'research',next,shift(runs),shift(comments)):
+    {body:'',clear:true,formats:'',expectedFormats:stored.formats_research||''};
+  if(patch.formatOnly&&patch.formats===patch.expectedFormats)return false;
+  const result=await write({op:'material',doc:field,...patch}),saved=topicRow(result,row.tab);
+  if(data!==base||result.project!==base.project||saved.body!==next)throw Error('保存结果有变化，请先保留当前文字，再刷新核对。');
+  data=result;
+  Object.assign(row,saved);
+  return true;
+}
+// Every heading with its place in the text. One entry per paragraph, even when
+// other styles split its title into separate runs.
+function headingsOf(body,runs){
+  const items=[];
+  let from=0;
+  for(const [a,b,mask] of runs){
+    const level=(mask>>7)&3;
+    if(!level)continue;
+    for(let at=Math.max(from,a);at<b;at=from){
+      const left=body.lastIndexOf('\n',at-1)+1,end=body.indexOf('\n',at);
+      from=end<0?body.length+1:end+1;
+      const line=body.slice(left,from-1),text=line.trim();
+      if(!text)continue;
+      const start=left+line.length-line.trimStart().length;
+      items.push({level,start,end:start+text.length,label:text.length>160?text.slice(0,160)+'…':text});
+    }
+  }
+  return items;
+}
+// A small page in the side column: what is in there, at a glance.
+function topicCard(){
+  const {body,runs}=topicRow(),lines=[];
+  let at=0,titles=0;
+  for(const raw of body.split('\n')){
+    const start=at,text=raw.trim();
+    at+=raw.length+1;
+    if(!text)continue;
+    const title=runs.some(([a,b,m])=>m&384&&a<start+raw.length&&b>start);
+    if(title)titles++;
+    lines.push({text:text.slice(0,60),title});
+  }
+  // With an outline of its own, the headings say more than the first paragraph.
+  const shown=(titles>1?lines.filter(l=>l.title):lines).slice(0,4);
+  const count=[...body.replace(/\s/g,'')].length,links=new Set(body.match(/https?:\/\/[^\s<>"）】)]+/g)||[]).size;
+  return `<div class="action topic-card"><button type="button" data-do="lib-topic" title="打开${topicName}">
+    <span class="topic-head">${ic('doc',16)}${topicName}<small>${shown.length?count.toLocaleString('zh-CN')+' 字'+(links?' · '+links+' 个链接':''):''}</small>${ic('arrow',15)}</span>
+    <span class="topic-text ${shown.length?'':'blank'}">${shown.length?shown.map(l=>`<span class="${l.title?'title':''}">${esc(l.text)}</span>`).join(''):
+      '放和选题有关的报道、数据…'}</span></button></div>`;
 }
 function context(){
-  const p=person();if(!p)return;
+  const p=person();
+  if(!p){$('#context').innerHTML=data.project?topicCard():'';return}
   const row=(k,v,blank='未确认',confirmed=false)=>`<div><dt>${k}</dt><dd class="${!v?'off':confirmed?'yes':''}">${esc(v||blank)}</dd></div>`;
   const invite=p.invite==='已发'?(p.follow?'已发 · 已跟进':'已发'):p.invite==='已请代转'?'已请代转':(p.invite.includes('草稿')||p.drafts.invite)?'有草稿':'';
-  const prompt=p.next&&p.history.at(-1)?.next&&!p.pending&&!p.stop?p.next:p.task;
-  const quick=quickEvent(p,invite);
-  const names={'邀约已发':'我已发出邀约','访纲已发':'我已发出访纲','收到回复':'记录回复','时间已约':p.phase?'登记追访时间':'登记采访时间','初访已完成':'初访已完成','准备追访':'准备追访','备注':'补充备注','恢复':'恢复跟进','已完成':'记录已完成','已联系':'记录已联系'};
-  $('#context').innerHTML=`<div class="action" data-group="${p.group}"><h3>${ic('next',16)}${p.stop?esc(p.stop):'下一步'}</h3>
-    <p>${esc(prompt)}</p>${p.group==='pool'?b('channels','查看联系渠道','arrow','lite'):quick?b('quick-'+quick,names[quick],'','lite'):''}</div>
+  $('#context').innerHTML=topicCard()+`
     <section class="sec"><h3>约访进度</h3><dl class="meter">${row('邀约',invite,'未登记',p.invite==='已发')}${p.phase?row('阶段',p.label,'',!p.stop):''}${!p.phase||p.reply?row('回复',p.reply,'未确认',!!p.reply&&p.reply!=='拒访'):''}${row('访纲',p.outline||(p.drafts.outline?'草稿':''),'未准备',p.outline==='已发')}${row(p.phase?'追访时间':'时间',p.time,'未约定',!!p.time)}</dl></section>
     <section class="sec timeline"><div class="row"><h3>最近记录</h3><div class="fill"></div>${b('history','全部 '+p.history.length,'right','')}</div>${timeline(p)}</section>`;
   if(!isManual())window.mountConversation?.(p);
   window.deskXHS?.mount(p);
+  window.deskToday.next(p);
 }
 
 let dirtySent=false;
@@ -660,6 +760,9 @@ function openBrief(){
       if([...card].length>50000)throw Error('标题和正文合计最多 5 万字。');
       adopt(await write({op:'brief',card}),who,tab);notify('选题卡已保存');
     },true);
+  const waiting=cardLeads().people.length;
+  if(waiting)modal.querySelector('.heading').insertAdjacentHTML('afterend',
+    '<div class="card-leads"><span>选题卡里有 '+waiting+' 位候选人还没进名单</span>'+b('card-leads','加入名单','plus','lite')+'</div>');
   modal.querySelector('.actions').insertAdjacentHTML('afterbegin',
     b('trash-project','删除选题','trash','btn project-danger')+'<div class="fill"></div>');
 }
@@ -719,6 +822,31 @@ function openAdd(){
   if(relay)modal.querySelector('[name=role]').value='代转人';
   setupCategory();
 }
+// Corrects the registration itself. No progress is recorded and nothing is sent.
+function editPerson(focus='name'){
+  const p=person();
+  if(!p)return;
+  const relay=rosterOf(p)==='relays',oldCat=p.drafts.cat||'';
+  popup(relay?'编辑中间人':'编辑受访者',field('姓名或公开昵称','name','姓名或昵称',true,80)+
+    area('身份与机构','role',p.role,2,relay?'如媒体同行、代转人':'如产品负责人、媒体同行')+
+    categoryField(oldCat)+field('联系渠道','via','小红书主页、分享链接、微信或邮箱',false,500)+
+    (p.thread?'<p class="hint">已关联小红书会话。盯回复按昵称核对，改名后请确认和对方现在的昵称一致。</p>':''),'保存',async f=>{
+    const cat=chosenCategory(f),next={name:f.name.trim(),role:f.role.replace(/\s*\n\s*/g,' ').trim(),via:f.via.trim()};
+    if(!next.name)throw Error('请填写姓名或昵称。');
+    if(next.role.length>500)throw Error('身份与机构最多 500 字，更多内容可以记在公开资料或私人笔记里。');
+    if(cat===oldCat&&['name','role','via'].every(k=>next[k]===(p[k]||'')))return;
+    if(next.name!==p.name&&(pendingAI||window.conversationRunning?.()))throw Error('AI 正在处理这位受访者的资料，请等它结束再改名。');
+    const d=await write({op:'profile',id:p.id,cat,...next});
+    if(next.name!==p.name)window.dispatchEvent(new CustomEvent('desk-person-renamed',{detail:{id:p.id,from:p.name,to:next.name}}));
+    if(category&&category!==cat)category='';
+    adopt(d,p.id,tab);notify('已更新受访者信息');
+  });
+  setupCategory();
+  modal.querySelector('[name=name]').value=p.name;
+  modal.querySelector('[name=via]').value=p.via||'';
+  const input=modal.querySelector('[name='+(focus==='role'?'role':'name')+']');
+  input.focus();input.setSelectionRange(input.value.length,input.value.length);
+}
 function record(prefer=''){
   const p=person();
   const events=['收到回复','索要访纲','同意采访','时间已约','另约时间','初访已完成','准备追访','已加好友','已联系','邀约已发','访纲已发','跟进已发','已请代转','代转结束','备注','暂停','拒访','已完成','恢复','已核未发'].filter(ev=>{
@@ -751,9 +879,14 @@ function record(prefer=''){
         notify('进展已改为「'+d.people.find(x=>x.id===p.id).label+'」');
         return;
       }
-      const d=await write({...f,op:'record',id:who,confirm:f.confirm==='on'});
+      const {learnOutline,...eventFields}=f;
+      const d=await write({...eventFields,op:'record',id:who,confirm:f.confirm==='on'});
       adopt(d,who);
       const target=d.people.find(x=>x.id===p.id);
+      if(f.event==='访纲已发'&&learnOutline==='on'&&p.drafts.outline){
+        try{await window.deskFollow.capture(d.project,p.id,'sent',p.drafts.outline)}
+        catch(err){notify('进度已保存，实发对照未保存。'+err.message,6500);return}
+      }
       const tracked=f.event==='邀约已发'&&target?.thread?.startsWith('https://www.xiaohongshu.com/chat/');
       const unlinked=f.event==='邀约已发'&&!target?.thread&&window.deskXHS?.candidate(target);
       notify(tracked?'已记录发出并关联小红书会话。':unlinked?'已记录发出。请用「关联已发会话」补充原聊天地址，才能检查回复。':'已记入进度',4500);
@@ -766,6 +899,8 @@ function record(prefer=''){
     $('#record-fields').hidden=correcting;
     modal.querySelector('[type=submit]').textContent=correcting?'保存进展':'记入进度';
     const extra=correcting?`<p class="hint">将「${esc(p.phase)}」改为备注，保留其他记录。${prior.time?'约定时间为 '+esc(prior.time)+'。':''}</p>`:
+      ev==='访纲已发'&&p.drafts.outline?
+        '<label class="check"><input type="checkbox" name="learnOutline">我发的就是当前访纲，作为「我的问法」的实发对照，仅存本机</label><details><summary>核对当前访纲</summary><div class="preview">'+esc(p.drafts.outline)+'</div></details>':
       ev==='时间已约'?field('双方确认的时间','when','请写明日期、时区和时刻',true):
       ev==='已请代转'?select('代转人','intermediary',peers.map(r=>r.id),'',Object.fromEntries(peers.map(x=>[x.id,x.name+(rosterOf(x)==='relays'?' · 中间人':'')]))):
       ev==='初访已完成'?'<p class="hint">保留初访时间和记录，仍可继续追访。</p>':
@@ -791,12 +926,14 @@ async function action(a,el){
   if(a==='watch-thread'){await request({op:'openChrome',url:el.dataset.thread});return}
   if(el.dataset.url){await request({op:'open',url:el.dataset.url});return}
   await saveEdit();signal();
+  if(a==='today'||a==='today-open')return window.deskToday.act(a,el);
   if(a==='toggle'){const g=el.dataset.fold;if(g==='closed')expanded=!expanded;else if(collapsed.has(g))collapsed.delete(g);else collapsed.add(g);list();return}
   if(a==='mark')closeRosterMenu();
-  if(['assist-start','assist-find','assist-watch','assist-retry','assist-inbox','watch-once','watch-analyze','watch-submit'].includes(a))return deskAssists.act(a);
+  if(['assist-start','assist-results','assist-find','assist-watch','assist-retry','assist-inbox','watch-once','watch-analyze','watch-submit'].includes(a))return deskAssists.act(a);
   if(a==='recordings')return window.openRecordings();
   if(a==='ai-routes')return deskRouting.settings();
   if(a==='library'||a.startsWith('lib-')){library.act(a,el);return}
+  if(a==='deep'||a.startsWith('deep-'))return window.deskDeep.act(a,el);
   if(a==='roster-switch'){rosterSwitch(el.dataset.scope);return}
   if(a==='more'){openRosterMenu(el.dataset.more);return}
   if(a==='mark'){await markPerson(el);return}
@@ -806,7 +943,6 @@ async function action(a,el){
   if(el.dataset.tab){if(el.dataset.tab==='research')bioMode='research';pick(who,el.dataset.tab);if(person().stop)tab=el.dataset.tab;view();return}
   if(a==='xhs-view'||a==='xhs-review'||a==='xhs-bind'||a==='xhs-probe')return deskXHS.open(a);
   if(plusAction(a))return;
-  if(a.startsWith('quick-')){record(a.slice(6));return}
   if(a.startsWith('edit-project-')||a.startsWith('delete-project-')){
     const name=data.projects[Number(a.split('-').at(-1))];
     if(!name)throw Error('请重新选择要编辑的选题。');
@@ -833,9 +969,11 @@ async function action(a,el){
     case 'new':openNew();break;
     case 'brief':openBrief();break;
     case 'add':openAdd();break;
+    case 'edit-person':editPerson(el.dataset.focus);break;
     case 'record':record();break;
     case 'history':popup('进度记录 · '+person().name,'<p class="hint">显示本机登记时间，实际约定以记录内容为准。</p>'+timeline(person(),true));break;
-    case 'assist':assist();break;
+    case 'follow-review':await window.deskFollow.open();break;
+    case 'assist':await window.deskFollow.prepare();assist();break;
     case 'copy':{
       if(!['invite','outline'].includes(tab)||person().stop||person().pending)return;
       const text=person().drafts[tab]?.trim();
@@ -863,9 +1001,13 @@ document.addEventListener('keydown',e=>{
     e.preventDefault();$('[data-do=library]').click();return;
   }
   if(!(e.metaKey||e.ctrlKey))return;
+  if($('#deep')){
+    if(e.key.toLowerCase()==='s'){e.preventDefault();window.deskDeep.flush().catch(problem)}
+    return;
+  }
   if($('#lib-search')){
     if(e.key.toLowerCase()==='s'){e.preventDefault();library.flush().catch(problem)}
-    if(e.key.toLowerCase()==='f'){e.preventDefault();$('#lib-search').focus();$('#lib-search').select()}
+    if(e.key.toLowerCase()==='f'){e.preventDefault();library.find()}
     return;
   }
   if(e.key.toLowerCase()==='s'&&draftEditor){e.preventDefault();saveEdit().catch(problem)}
@@ -879,21 +1021,25 @@ document.addEventListener('DOMContentLoaded',()=>window.deskRouting.init().then(
 // The library edits the original fields. Only navigation state survives a trip
 // to a person's page. Rebuild the text from the latest drafts on return.
 const library=(()=>{
-  const types={all:'全部',interview:'采访',private:'私人笔记',research:'公开资料',channel:'联系渠道'};
-  const symbols={interview:'brand',private:'lock',research:'doc',channel:'next'};
+  const types={all:'全部',topic:topicName,story:topicDocs.story.name,interview:'采访',private:'私人笔记',research:'公开资料',channel:'联系渠道'};
+  const symbols={topic:'doc',story:'edit',interview:'brand',private:'lock',research:'doc',channel:'next'};
   const formats={all:'全部格式',comment:'批注',underline:'下划线',highlight:'高亮',bold:'加粗',italic:'斜体',
     red:'红色',blue:'蓝色',green:'绿色',purple:'紫色',h1:'大标题',h2:'中标题',h3:'小标题'};
   const flags={bold:1,italic:2,highlight:4,underline:64};
   const colors={red:1,blue:2,green:3,purple:4};
   let format='all',hits=[],hit=0;
+  // Body matches of the current search, and the replacements that can be taken back.
+  let finds=[],found=-1,swaps=[];
+  // Folded outlines, by person or by heading. Folding never touches the reader.
+  let folds=new Set();
   let source,kind,query,offset,entries,fromEntry,editor,navOffset,updated=false;
   const rootSelection=()=>({category:null,id:'',tab:''});
-  let selected=rootSelection();
+  let selected=rootSelection(),kindFolded=false;
   const catName=key=>key||'未分类';
   window.deskLibrarySelection=()=>panel()?{project:data.project,source,kind,query,format,...selected}:null;
   const dirty=()=>!!editor?.dirty();
   const flush=async()=>{await editor?.flush()};
-  function unmount(){editor?.dispose();editor=null;hits=[];hit=0;clearLocator()}
+  function unmount(){editor?.dispose();editor=null;hits=[];hit=0;finds=[];found=-1;swaps=[];clearLocator()}
   const panel=()=>$('#library');
   const trigger=()=>$('[data-do=library]');
   function reset(){
@@ -901,7 +1047,7 @@ const library=(()=>{
     panel()?.remove();
     $('main').hidden=false;
     source='mine';kind='all';query='';offset=0;entries=[];fromEntry=false;
-    selected=rootSelection();navOffset=0;format='all';
+    selected=rootSelection();kindFolded=false;navOffset=0;format='all';folds.clear();
   }
   function updateButton(){
     const btn=trigger();
@@ -945,6 +1091,7 @@ const library=(()=>{
         ${b('lib-close','返回采访台','back','lib-back')}
         <h1 id="lib-title">选题资料库</h1>
         <div id="lib-sources" role="group" aria-label="资料来源"></div>
+        <button type="button" class="btn ev-open" data-ev-open>按问题看</button>
         <nav id="lib-index" aria-labelledby="lib-nav-title">
           <h3 id="lib-nav-title"></h3>
           <div id="lib-tree"></div>
@@ -961,6 +1108,15 @@ const library=(()=>{
           <div class="search">${ic('search')}
             <input id="lib-search" type="search" autocomplete="off" spellcheck="false" maxlength="160"
               placeholder="搜分类、人名、机构或正文" aria-label="在当前资料页搜分类、人名、机构或正文"></div>
+          <div id="lib-find" role="group" aria-label="查找与替换" hidden>
+            <span id="lib-find-count" role="status"></span>
+            <button type="button" data-find="prev" class="icon" title="上一处 ⇧↩" aria-label="上一处">${ic('down')}</button>
+            <button type="button" data-find="next" class="icon" title="下一处 ↩" aria-label="下一处">${ic('down')}</button>
+            <input id="lib-replace" type="text" autocomplete="off" spellcheck="false" maxlength="500" placeholder="替换为…" aria-label="替换为">
+            <button type="button" data-find="one" class="btn" title="替换当前这一处，再跳到下一处">替换</button>
+            <button type="button" data-find="all" class="btn" title="替换当前页面显示的全部资料正文">全部替换</button>
+            <button type="button" data-find="undo" class="btn" title="撤销上一次替换" hidden>撤销</button>
+          </div>
         </div>
         <div id="lib-hits" hidden>
           <span id="lib-hit-count" role="status"></span>
@@ -1001,16 +1157,53 @@ const library=(()=>{
       }catch(err){chooser.value=format;problem(err)}
     };
     let searchVersion=0;
-    input.oninput=async e=>{
+    const runSearch=async()=>{
       const version=++searchVersion;
-      if(e.isComposing)return;
       try{
         if(dirty())await flush();
         if(!input.isConnected||version!==searchVersion||dirty())return;
+        openFinder();
+        if(input.value===query)return;
         query=input.value;selected=rootSelection();filter();
+        // Jump straight to a hit in the text. When a name or category matches,
+        // stay at the top so that the person is not scrolled out of view.
+        if(finds.length&&format==='all'&&!named())seek(0);
       }catch(err){
         if(version===searchVersion)input.value=query;
         problem(err);
+      }
+    };
+    // An IME marks every input event as composing, including the one that commits
+    // the chosen words. Only compositionend says that Chinese text is ready.
+    input.oninput=e=>{if(e.isComposing)searchVersion++;else runSearch()};
+    input.addEventListener('compositionend',runSearch);
+    input.onclick=openFinder;
+    const finder=$('#lib-find'),replacement=$('#lib-replace');
+    const near=el=>finder.contains(el)||input.parentNode.contains(el);
+    // The finder is only there while the search is in use.
+    for(const type of ['pointerdown','focusin'])section.addEventListener(type,e=>{if(!near(e.target))closeFinder()});
+    // WebKit does not focus buttons on click. Keep the caret in the field.
+    finder.onmousedown=e=>{if(e.target!==replacement)e.preventDefault()};
+    finder.onclick=e=>{
+      e.stopPropagation();
+      const key=e.target.closest('button:enabled')?.dataset.find;
+      if(!key)return;
+      try{
+        if(key==='one'||key==='all')swap(key==='all');
+        else if(key==='undo')unswap();
+        else step(key==='prev'?-1:1);
+      }catch(err){problem(err)}
+    };
+    input.onkeydown=replacement.onkeydown=e=>{
+      if(e.isComposing||e.keyCode===229)return;
+      if(e.key==='Enter'){
+        e.preventDefault();
+        if(finder.hidden)openFinder();
+        if(!finds.length||input.value!==query)return;
+        if(e.target===replacement&&!e.shiftKey)swap(false);
+        else step(e.shiftKey?-1:1);
+      }else if(e.key==='Escape'&&!finder.hidden&&(e.target===replacement||!input.value)){
+        e.preventDefault();closeFinder();input.focus({preventScroll:true});
       }
     };
     refresh();
@@ -1026,9 +1219,9 @@ const library=(()=>{
     const categories=new Map(data.people.map(p=>[p.id,p.drafts.cat||'']));
     // Private work never belongs in the AI view, even if legacy line tags say "a".
     // Keep original drafts and their tags intact for the person's own page.
-    entries=window.deskLibraryEntries(data.people)
-      .filter(row=>row.source!=='ai'||['research','channel'].includes(row.tab))
-      .map(row=>({...row,category:categories.get(row.id)||''}));
+    entries=[...Object.keys(topicDocs).map(tab=>topicRow(data,tab)),...window.deskLibraryEntries(data.people)
+      .filter(row=>row.source!=='ai'||['research','channel','interview'].includes(row.tab))
+      .map(row=>({...row,category:categories.get(row.id)||''}))];
     const sources=[['mine','我的资料','edit']];
     if(!isManual()||entries.some(r=>sectionFor(r)==='ai'))sources.push(['ai',referenceName(),isManual()?'doc':'spark']);
     else source='mine';
@@ -1043,47 +1236,68 @@ const library=(()=>{
     const i=text.toLowerCase().indexOf(q);
     return i<0?esc(text):esc(text.slice(0,i))+'<mark>'+esc(text.slice(i,i+q.length))+'</mark>'+esc(text.slice(i+q.length));
   }
+  const untidy=row=>window.deskTidy.needed(row.body,{transcript:row.tab==='interview',runs:row.runs});
+  // Legacy source tags distinguish m/a/u. Display more detail only when the
+  // recorded append header also identifies the kind of material.
+  function sourceNote(row){
+    if(row.source==='unknown')return '<em class="lib-attribution" title="历史记录没有来源标记">来源待确认</em>';
+    if(row.tab!=='interview')return '';
+    const labels=[];
+    if(row.source==='ai'){
+      if(/^【转写稿 · /m.test(row.body))labels.push('机器转写');
+      if(/^【[^\n】]*整理稿 · /m.test(row.body))labels.push(isManual()?'整理稿':'AI 整理');
+      if(!labels.length)labels.push(isManual()?'转写或整理':'机器转写或 AI 整理');
+    }else if(/^【校对稿 · /m.test(row.body))labels.push('校对稿');
+    return labels.length?'<em class="lib-attribution" title="仅显示在我的资料，引用前请核对原文">'+labels.join(' · ')+'</em>':'';
+  }
   function article(row,i,q){
-    const {id,tab,body,role,name}=row;
+    const {id,tab,body,role,name}=row,topic=topicDocs[tab];
     return `<article data-lib-id="${esc(id)}" data-lib-tab="${esc(tab)}" data-lib-source="${esc(row.source)}" data-row="${i}">
       <div class="lib-meta">
-        <button type="button" data-do="lib-person" data-row="${i}" title="打开${esc(name)}的${types[tab]}">
-          <strong>${highlight(name,q)}</strong>${ic('arrow',15)}</button>
-        <small title="${esc(role)}">${highlight(role||'',q)}</small>
-        <span>${row.source==='unknown'?'<em title="历史记录没有来源标记">来源待确认</em>':''}${ic(symbols[tab],14)}${types[tab]}</span>
+        ${topic?(kind===tab?'':`<button type="button" data-do="lib-topic" data-kind="${tab}" title="只看${name}"><strong>${highlight(name,q)}</strong>${ic('arrow',15)}</button>`):
+        `<button type="button" data-do="lib-person" data-row="${i}" title="打开${esc(name)}的${types[tab]}">
+          <strong>${highlight(name,q)}</strong>${ic('arrow',15)}</button>`}
+        ${sourceNote(row)}<small title="${esc(role)}">${topic?topic.note:highlight(role||'',q)}</small>
+        <button type="button" class="lib-tidy" data-do="lib-tidy" data-row="${i}" title="把 Markdown 符号变成标题、加粗和列表，问答之间不留空行" ${untidy(row)?'':'hidden'}>整理格式</button>
+        <span>${topic?'':ic(symbols[tab],14)+types[tab]}</span>
         <button type="button" class="lib-google" data-do="lib-docs" data-row="${i}" title="在 Google Docs 中打开" aria-label="打开${esc(name)}的${types[tab]} · Google Docs">${ic('doc',15)}</button>
       </div>
-      <p class="lib-body" contenteditable="plaintext-only" role="textbox" aria-multiline="true" aria-label="${esc(name)}的${types[tab]}正文" spellcheck="false" autocorrect="off">${libraryBody(row,body,row.runs,q)}</p>
+      <p class="lib-body" contenteditable="plaintext-only" role="textbox" aria-multiline="true" aria-label="${topic?name:esc(name)+'的'+types[tab]}正文" ${topic?`data-placeholder="${topic.hint}"`:''} spellcheck="false" autocorrect="off">${libraryBody(row,body,row.runs,q)}</p>
     </article>`;
   }
   // Every leaf points to its original projected row; never merge text from two sources.
   // Legacy notes without tags stay in the reporter's section, marked as unverified.
   const referenceName=()=>isManual()?'参考资料':'AI 资料';
   function sectionFor(row){
+    // Transcripts remain private regardless of which engine produced the text.
+    // Keep row.source intact for editing, annotations and document bindings.
+    if(row.tab==='interview')return 'mine';
     if(row.source==='unknown')return ['research','channel'].includes(row.tab)?'ai':'mine';
     return row.source;
   }
-  // One outline link per paragraph, even when other styles split its title into separate runs.
+  const foldKey=(row,title='')=>JSON.stringify([row.id,row.tab,row.source,title]);
+  const foldLabel=(open,name)=>`title="${open?'收起':'展开'}${esc(name)}" aria-label="${open?'收起':'展开'}${esc(name)}" aria-expanded="${open}"`;
   function outline(i,q){
-    const {body,runs}=entries[i],parts=[];
-    let from=0;
-    for(const [a,b,mask] of runs){
-      const level=(mask>>7)&3;
-      if(!level)continue;
-      for(let at=Math.max(from,a);at<b;at=from){
-        const left=body.lastIndexOf('\n',at-1)+1,end=body.indexOf('\n',at);
-        from=end<0?body.length+1:end+1;
-        const line=body.slice(left,from-1),text=line.trim();
-        if(!text)continue;
-        const start=left+line.length-line.trimStart().length;
-        const label=text.length>160?text.slice(0,160)+'…':text;
-        parts.push(`<button type="button" data-do="lib-section" data-row="${i}" data-level="${level}" data-at="${start}" data-end="${start+text.length}"
-          title="${esc(label)}" aria-label="${formats['h'+level]} · ${esc(label)}"><span>${highlight(label,q)}</span></button>`);
-      }
+    const row=entries[i],items=headingsOf(row.body,row.runs),parts=[];
+    let hidden=0;
+    for(const [n,{level,start,end,label}] of items.entries()){
+      if(hidden&&level>hidden)continue;
+      hidden=0;
+      const parent=items[n+1]?.level>level,open=!folds.has(foldKey(row,label));
+      if(parent&&!open)hidden=level;
+      const link=`<button type="button" data-do="lib-section" data-row="${i}" data-level="${level}" data-at="${start}" data-end="${end}"
+          title="${esc(label)}" aria-label="${formats['h'+level]} · ${esc(label)}"><span>${highlight(label,q)}</span></button>`;
+      parts.push(parent?`<div class="lib-section-row" data-level="${level}"><button type="button" class="lib-fold" data-do="lib-fold" data-row="${i}" data-title="${esc(label)}"
+          ${foldLabel(open,'「'+label+'」下的小标题')}>${ic('right',12)}</button>${link}</div>`:link);
     }
     return parts.join('');
   }
-  const branches=(indices,q)=>indices.map(i=>`<div class="lib-sections" data-outline="${i}">${outline(i,q)}</div>`).join('');
+  const branches=(indices,q)=>indices.map(i=>`<div class="lib-sections" data-outline="${i}" ${folds.has(foldKey(entries[i]))?'hidden':''}>${outline(i,q)}</div>`).join('');
+  // One arrow in front of a name folds all the headings listed below it.
+  function foldAll(indices){
+    const row=entries[indices[0]],open=!folds.has(foldKey(row)),some=indices.some(i=>outline(i,''));
+    return `<button type="button" class="lib-fold" data-do="lib-fold" data-row="${indices[0]}" ${foldLabel(open,row.name+'的小标题')} ${some?'':'hidden'}>${ic('right',14)}</button>`;
+  }
   function addLevel(i){
     const row=entries[i],title=esc('在'+row.name+'的'+types[row.tab]+'末尾添加标题');
     return `<span class="lib-add" title="${title}">${ic('plus',15)}
@@ -1131,6 +1345,91 @@ const library=(()=>{
       pos=end;
     }
   }
+  // Count with the same rule that paints the yellow marks: what is marked is
+  // what gets replaced. Offsets refer to the live text in the editor.
+  function scan(){
+    const q=query.trim().toLowerCase();
+    finds=[];
+    if(q&&editor){
+      const pattern=new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'),'giu');
+      for(const page of document.querySelectorAll('#lib-pages article[data-row]')){
+        const i=Number(page.dataset.row);
+        for(const m of editor.text(i).matchAll(pattern))finds.push([i,m.index,m.index+m[0].length]);
+      }
+    }
+    found=Math.min(found,finds.length-1);
+    paintFinder();
+  }
+  function named(){
+    const q=query.trim().toLowerCase();
+    return Array.from(document.querySelectorAll('#lib-pages article[data-row]'),page=>entries[page.dataset.row])
+      .some(row=>[catName(row.category),row.name,row.role].some(value=>value?.toLowerCase().includes(q)));
+  }
+  function paintFinder(){
+    const box=$('#lib-find');
+    if(!box||box.hidden)return;
+    const n=finds.length,rows=new Set(finds.map(f=>f[0])).size;
+    $('#lib-find-count').textContent=!query.trim()?'先输入要找的文字':!n?'正文里没有':
+      (found<0?'共 '+n+' 处':found+1+' / '+n)+(rows>1?' · '+rows+' 条资料':'');
+    for(const button of box.querySelectorAll('button')){
+      if(button.dataset.find==='undo')button.hidden=!swaps.length;
+      else button.disabled=!n;
+    }
+  }
+  function openFinder(){
+    const box=$('#lib-find');
+    if(!box?.hidden)return;
+    box.hidden=false;scan();
+  }
+  function closeFinder(){
+    const box=$('#lib-find');
+    if(box&&!box.hidden){box.hidden=true;clearLocator()}
+  }
+  function find(){
+    const input=$('#lib-search');
+    input.focus({preventScroll:true});input.select();openFinder();
+  }
+  function seek(n){
+    found=n;paintFinder();
+    const [i,a,b]=finds[n],text=editor.text(i),lead=text.length-text.trimStart().length;
+    locate(i,a-lead,b-lead);
+  }
+  function step(by){
+    if(finds.length)seek(found<0?(by<0?finds.length-1:0):(found+by+finds.length)%finds.length);
+  }
+  function swap(all){
+    const value=$('#lib-replace').value;
+    if(!finds.length)return;
+    // The first click only shows which one is about to change.
+    if(!all&&found<0){seek(0);return}
+    const targets=all?finds:[finds[found]],word=query.trim();
+    if(all&&!value&&!confirm('「替换为」是空的，会删掉正文里的 '+targets.length+' 处「'+word+'」。继续？'))return;
+    const pages=$('#lib-pages'),top=pages.scrollTop,rows=new Map(),batch=[];
+    for(const [i,a,b] of targets){
+      if(!rows.has(i))rows.set(i,[]);
+      rows.get(i).push([a,b]);
+    }
+    for(const [i,ranges] of rows)batch.push([i,editor.replaceText(i,ranges,value)]);
+    swaps.push(batch);
+    if(all){
+      found=-1;scan();pages.scrollTop=top;
+      notify('已替换 '+targets.length+' 处'+(rows.size>1?'，涉及 '+rows.size+' 条资料':'')+'，可点「撤销」还原');
+      return;
+    }
+    // Continue after the new words, even if they contain the search text again.
+    const [i,a]=targets[0],order=Array.from(document.querySelectorAll('#lib-pages article[data-row]'),page=>Number(page.dataset.row));
+    scan();
+    const next=finds.findIndex(([row,at])=>row===i?at>=a+value.length:order.indexOf(row)>order.indexOf(i));
+    if(finds.length)seek(Math.max(0,next));
+    else{pages.scrollTop=top;notify('已全部替换完')}
+  }
+  function unswap(){
+    const batch=swaps.pop(),pages=$('#lib-pages'),top=pages.scrollTop;
+    if(!batch)return;
+    const missed=batch.filter(([i,mark])=>!editor.revert(i,mark)).length;
+    found=-1;scan();pages.scrollTop=top;
+    notify(missed?'有 '+missed+' 条资料替换后又改过，请点进正文按 ⌘Z 逐步撤销':'已撤销替换');
+  }
   function currentHit(jump){
     if(format==='all')return;
     const current=hits[hit];
@@ -1157,7 +1456,7 @@ const library=(()=>{
     hit=Math.min(hit,Math.max(0,hits.length-1));
     currentHit(jump);
   }
-  function directory(ids,q,counts){
+  function directory(ids,q,counts,topic){
     const mine=source==='mine';
     const ordered=new Map((data.categories||[]).map(name=>[name,new Map()]));
     for(const i of ids){
@@ -1192,14 +1491,14 @@ const library=(()=>{
         if(open){
           const label=esc([row.name,row.role].filter(Boolean).join(' · '));
           // In the reporter's tree the enclosing folder already identifies the field.
-          parts.push(`<div class="lib-leaf-row"><button type="button" data-do="lib-name" data-row="${indices[0]}" aria-${mine?'pressed':'expanded'}="${active}"
+          parts.push(`<div class="lib-leaf-row">${mine?foldAll(indices):''}<button type="button" data-do="lib-name" data-row="${indices[0]}" aria-${mine?'pressed':'expanded'}="${active}"
             title="${label}">${mine?'':ic('right',14)}<span>${highlight(row.name,q)}</span></button>${mine?addLevel(indices[0]):''}</div>`);
           if(mine)parts.push(branches(indices,q));
           if(!mine&&active){
             parts.push(`<div class="lib-branch" role="group" aria-label="${label}">`);
             for(const field of new Set(indices.map(i=>entries[i].tab))){
               const item=indices.find(i=>entries[i].tab===field);
-              parts.push(`<div class="lib-leaf-row"><button type="button" data-do="lib-leaf" data-row="${item}" aria-pressed="${selected.tab===field}">
+              parts.push(`<div class="lib-leaf-row">${foldAll(indices.filter(i=>entries[i].tab===field))}<button type="button" data-do="lib-leaf" data-row="${item}" aria-pressed="${selected.tab===field}">
                 ${ic(symbols[field],13)}<span>${types[field]}</span></button>${addLevel(item)}</div>`);
               parts.push(branches(indices.filter(i=>entries[i].tab===field),q));
             }
@@ -1211,16 +1510,18 @@ const library=(()=>{
       if(open)parts.push('</div>');
       visible.push({key,rows});
     }
-    const children=parts.join('')||'<p class="hint">暂无匹配的受访者</p>';
+    // The topic's own document lists its headings where the others list people.
+    const children=topicDocs[kind]&&mine?(topic==null?'':branches([topic],q))+'<p class="hint">分段加上标题后，会列在这里</p>':
+      parts.join('')||'<p class="hint">暂无匹配的受访者</p>';
     $('#lib-nav-title').textContent=mine?'资料类型':'受访者类型';
     const total=mine?counts.all:groups.reduce((n,[,people])=>n+people.size,0);
     const all=`<button type="button" data-do="lib-root" aria-pressed="${mine?kind==='all':selected.category===null}">
       ${ic('library',14)}<span>全部</span><small>${total}</small></button>`;
     $('#lib-tree').innerHTML=all+(mine?Object.entries(types).filter(([k])=>k!=='all').map(([key,label])=>{
-      const open=kind===key;
-      return `<button type="button" data-do="lib-kind" data-kind="${key}" aria-expanded="${open}" ${!counts[key]&&!open?'disabled':''}>
+      const active=kind===key,open=active&&!kindFolded;
+      return `<button type="button" data-do="lib-kind" data-kind="${key}" aria-pressed="${active}" aria-expanded="${open}" ${!counts[key]&&!active&&!topicDocs[key]?'disabled':''}>
         ${ic('right',14)}<span>${label}</span><small>${counts[key]||0}</small></button>`+
-        (open?`<div class="lib-branch" role="group" aria-label="${label}">${children}</div>`:'');
+        (active?`<div class="lib-branch" role="group" aria-label="${label}" ${open?'':'hidden'}>${children}</div>`:'');
     }).join(''):children);
     return visible;
   }
@@ -1229,21 +1530,26 @@ const library=(()=>{
     if(!mine)kind='all';
     const ids=entries.map((_,i)=>i).filter(i=>{
       const row=entries[i];
+      if(topicDocs[row.tab]&&!row.body&&kind!==row.tab)return false;
       return source===sectionFor(row)&&(format==='all'||matches(row).length)&&(!q||[catName(row.category),row.name,row.role,row.body]
         .some(value=>value?.toLowerCase().includes(q)));
     });
     const counts={all:ids.length};
     for(const i of ids)counts[entries[i].tab]=(counts[entries[i].tab]||0)+1;
-    const folders=directory(ids.filter(i=>kind==='all'||entries[i].tab===kind),q,counts);
-    const matched=folders.flatMap(f=>f.rows);
-    const title=selected.id?data.people.find(p=>p.id===selected.id)?.name||'受访者':selected.category!==null?catName(selected.category):mine?'我的资料':referenceName();
+    const own=ids.filter(i=>topicDocs[entries[i].tab]&&(kind==='all'||entries[i].tab===kind));
+    // The blank page is there to write on, but it is not a record yet.
+    for(const i of own)if(!entries[i].body){counts.all--;counts[entries[i].tab]=0}
+    const folders=directory(ids.filter(i=>!topicDocs[entries[i].tab]&&(kind==='all'||entries[i].tab===kind)),q,counts,topicDocs[kind]?own[0]:undefined);
+    if(own.length&&selected.category===null)folders.unshift({topic:true,rows:own});
+    const matched=folders.flatMap(f=>f.rows),people=new Set(matched.filter(i=>!topicDocs[entries[i].tab]).map(i=>entries[i].id)).size;
+    const title=selected.id?data.people.find(p=>p.id===selected.id)?.name||'受访者':selected.category!==null?catName(selected.category):topicDocs[kind]?types[kind]:mine?'我的资料':referenceName();
     $('#lib-heading').textContent=title;
     $('#lib-heading').title=title;
-    const subtitle=[selected.tab||kind!=='all'?types[selected.tab||kind]:'',
-      selected.id?'':new Set(matched.map(i=>entries[i].id)).size+' 位受访者',matched.length+' 条',mine?'':'引用前请核对原文'];
+    const subtitle=topicDocs[kind]?[data.title||data.project]:[selected.tab||kind!=='all'?types[selected.tab||kind]:'',
+      selected.id?'':people+' 位受访者',matched.length+' 条',mine?'':'引用前请核对原文'];
     $('#lib-count').textContent=subtitle.filter(Boolean).join(' · ');
-    let html=folders.map(({key,rows})=>
-      (selected.category===null?`<h3>${highlight(catName(key),q)}<small>${new Set(rows.map(i=>entries[i].id)).size} 人</small></h3>`:'')+
+    let html=folders.map(({key,rows,topic})=>
+      (topic?'':selected.category===null?`<h3>${highlight(catName(key),q)}<small>${new Set(rows.map(i=>entries[i].id)).size} 人</small></h3>`:'')+
       rows.map(i=>article(entries[i],i,q)).join('')
     ).join('');
     if(!html){
@@ -1261,11 +1567,17 @@ const library=(()=>{
     $('#lib-pages').scrollTop=0;
     editor=window.deskPaper.mount({root:panel(),entries,paint:(row,body,runs,comments,asParts)=>libraryBody(row,body,runs,q,comments,asParts),
       paintPart:(row,body,runs,comments,part)=>libraryPart(row,body,runs,q,comments,part),
-      save:saveRow,onEdit:clearLocator});
+      save:saveRow,onEdit:clearLocator,
+      checkTidy:(row,next)=>{if(!topicDocs[row.tab])window.deskLibraryChange(row,data.people)(next.runs,next.body,next.comments)}});
     indexHits(true);
+    scan();
   }
   async function saveRow(row,{body,runs,comments}){
     await window.deskSticky?.flush();
+    if(topicDocs[row.tab]){
+      if(await saveTopic(row,{body,runs,comments})){updated=true;settle(row)}
+      return;
+    }
     const base=data;
     const current=people=>window.deskLibraryEntries(people.filter(p=>p.id===row.id))
       .find(r=>r.tab===row.tab&&r.source===row.source);
@@ -1283,18 +1595,44 @@ const library=(()=>{
     // Do not redraw while typing. Refresh the hidden person view only on return.
     data=result;updated=true;
     Object.assign(row,saved);
+    settle(row);
+  }
+  // After a save, refresh what the side of the page says about this document.
+  function settle(row){
+    if(topicDocs[row.tab]&&!query.trim()&&format==='all'){
+      $(`#lib-tree [data-kind=${row.tab}] small`).textContent=row.body?1:0;
+      $('#lib-tree [data-do=lib-root] small').textContent=entries.filter(r=>sectionFor(r)==='mine'&&(!topicDocs[r.tab]||r.body)).length;
+    }
     const i=entries.indexOf(row),branch=$(`#lib-tree [data-outline="${i}"]`);
-    if(branch)branch.innerHTML=outline(i,query.trim().toLowerCase());
+    if(branch){
+      branch.innerHTML=outline(i,query.trim().toLowerCase());
+      let head=branch;
+      while(head?.classList.contains('lib-sections'))head=head.previousElementSibling;
+      const siblings=[];
+      for(let el=head?.nextElementSibling;el?.classList.contains('lib-sections');el=el.nextElementSibling)siblings.push(el);
+      if(head)head.querySelector('.lib-fold').hidden=!siblings.some(el=>el.childElementCount);
+    }
+    const tidy=$(`#lib-pages article[data-row="${i}"] .lib-tidy`);
+    if(tidy)tidy.hidden=!untidy(row);
     indexHits(false);
   }
   function act(a,el){
     if(isDirty())throw Error('还有文字正在保存，请稍后再打开资料库。');
     if(a==='ai-routes')return deskRouting.settings();
     if(a==='library'||a==='lib-close'){if(panel())leave(false);else show();return}
+    if(a==='lib-topic'){
+      source='mine';kind=topicDocs[el?.dataset.kind]?el.dataset.kind:'topic';kindFolded=false;query='';format='all';selected=rootSelection();offset=0;
+      if(panel()){
+        $('#lib-search').value='';$('#lib-format').value='all';refresh();
+      }else show();
+      const page=$('#lib-pages .lib-body');
+      if(!entries.find(r=>r.tab===kind).body)page.focus({preventScroll:true});
+      return;
+    }
     if(!panel())return;
     if(a==='lib-section'&&!el.isConnected){
       // A blur-triggered save may just have refreshed this branch.
-      const links=$(`#lib-tree [data-outline="${Number(el.dataset.row)}"]`)?.children;
+      const links=$(`#lib-tree [data-outline="${Number(el.dataset.row)}"]`)?.querySelectorAll('[data-do=lib-section]');
       const same=Array.from(links||[]).filter(b=>b.textContent===el.textContent&&b.dataset.level===el.dataset.level);
       el=same.length===1?same[0]:same.find(b=>b.dataset.at===el.dataset.at);
     }
@@ -1302,12 +1640,16 @@ const library=(()=>{
     if(a==='lib-docs'){
       const row=entries[el.dataset.row];
       if(el.hasAttribute('data-row')&&!row)throw Error('资料已经变化，请重新打开资料库。');
+      if(topicDocs[row?.tab]){
+        window.openGoogleDocs({project:data.project,id:row.id,tab:'mine.research',label:row.name+' · '+data.project,text:row.body});return;
+      }
       window.openGoogleDocs({project:data.project,id:row?.id||'',tab:row?row.source+'.'+row.tab:'project',
         label:row?[row.name,types[row.tab],sectionFor(row)==='ai'?referenceName():'我的资料'].join(' · '):data.project,
         text:row?.body||''});
       return;
     }
     if(a==='lib-person'){openPerson(entries[el.dataset.row]);return}
+    if(a==='lib-tidy'){editor.tidy(Number(el.dataset.row));return}
     if(a==='lib-hit-clear'){
       format=$('#lib-format').value='all';filter();$('#lib-format').focus({preventScroll:true});return;
     }
@@ -1315,10 +1657,30 @@ const library=(()=>{
       if(hits.length){hit=(hit+(a==='lib-hit-prev'?-1:1)+hits.length)%hits.length;currentHit(true)}
       return;
     }
+    if(a==='lib-fold'){
+      const i=Number(el.dataset.row),row=entries[i],title=el.dataset.title;
+      if(!row)return;
+      const key=foldKey(row,title),open=folds.has(key);
+      if(open)folds.delete(key);else folds.add(key);
+      if(title!=null){
+        const branch=$(`#lib-tree [data-outline="${i}"]`);
+        branch.innerHTML=outline(i,query.trim().toLowerCase());
+        Array.from(branch.querySelectorAll('.lib-fold')).find(b=>b.dataset.title===title)?.focus({preventScroll:true});
+        return;
+      }
+      const label=(open?'收起':'展开')+row.name+'的小标题';
+      el.setAttribute('aria-expanded',String(open));el.title=label;el.setAttribute('aria-label',label);
+      for(let next=el.parentNode.nextElementSibling;next?.classList.contains('lib-sections');next=next.nextElementSibling){
+        next.hidden=!open;
+        const other=foldKey(entries[next.dataset.outline]);
+        if(open)folds.delete(other);else folds.add(other);
+      }
+      return;
+    }
     if(a==='lib-section'){
       const i=Number(el.dataset.row),row=entries[i],at=Number(el.dataset.at),end=Number(el.dataset.end);
       const field=source==='mine'?'':row.tab;
-      if(selected.id!==row.id||selected.tab!==field){
+      if(!topicDocs[row.tab]&&(selected.id!==row.id||selected.tab!==field)){
         selected={category:row.category,id:row.id,tab:field};
         filter();
       }
@@ -1336,7 +1698,15 @@ const library=(()=>{
       if(a==='lib-root'){kind='all';selected=root}
       else if(a==='lib-kind'){
         if(source!=='mine'||!Object.hasOwn(types,el.dataset.kind))return;
-        kind=kind===el.dataset.kind?'all':el.dataset.kind;
+        if(kind===el.dataset.kind){
+          // Folding the directory must not change the filter or remount the reader.
+          kindFolded=!kindFolded;
+          el.setAttribute('aria-expanded',String(!kindFolded));
+          el.nextElementSibling.hidden=kindFolded;
+          return;
+        }
+        kind=el.dataset.kind;
+        kindFolded=false;
         selected=root;
       }else if(!row||sectionFor(row)!==source||source==='mine'&&(row.tab!==kind||a==='lib-leaf'))return;
       else if(a==='lib-cat')selected={...root,category:selected.category===row.category?null:row.category};
@@ -1362,5 +1732,5 @@ const library=(()=>{
     if(a==='lib-other'||a==='lib-clear')$('#lib-search').focus({preventScroll:true});
   }
   reset();
-  return {act,refresh,reset,dirty,flush};
+  return {act,refresh,reset,dirty,flush,find,close:()=>{if(panel())leave(false)}};
 })();

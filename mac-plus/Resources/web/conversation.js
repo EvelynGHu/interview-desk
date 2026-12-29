@@ -276,6 +276,11 @@
     const p=person(),s=p&&sessions.get(threadKey(p));
     if(!manual()&&s&&tab==='chat'&&$('#chat-provider'))paint(s,p);
   });
+  // Keep the open thread with the person when only the name was corrected.
+  window.addEventListener('desk-person-renamed',({detail:{id,from,to}})=>{
+    const old=threadKey({id,name:from}),s=sessions.get(old);
+    if(s){sessions.delete(old);sessions.set(threadKey({id,name:to}),s)}
+  });
   window.mountConversation = p=>{
     if(manual())return;
     const key=threadKey(p);

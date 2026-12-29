@@ -258,6 +258,50 @@ func externalURL(_ raw: String) -> URL? {
     return url
 }
 
+/// Admit every request in click order. Only public page reads may outlive their
+/// turn on the project queue. They share one native port with private operations.
+private struct DeskOperations: Sendable {
+    let serial = DispatchQueue(label: "com.interviewdesk.operations", qos: .userInitiated)
+    private let lookups = DispatchQueue(label: "com.interviewdesk.public-pages", qos: .userInitiated)
+    private let reading = DispatchGroup()
+
+    func submit(_ op: String, run: @escaping @Sendable () -> Payload,
+                reply: @escaping @Sendable (Payload) -> Void) {
+        serial.async {
+            if op == "publicSearch" || op == "publicProfile" {
+                reading.enter()
+                lookups.async {
+                    ProcessInfo.processInfo.performActivity(options: .userInitiatedAllowingIdleSystemSleep,
+                                                            reason: "读取小红书公开页面") {
+                        let result = run()
+                        reading.leave()
+                        reply(result)
+                    }
+                }
+                return
+            }
+            if op.hasPrefix("xhs"), reading.wait(timeout: .now()) == .timedOut {
+                // No delayed sends and no ambiguous transport failure. Python
+                // has not received any dispatch or created a pending receipt.
+                switch op {
+                case "xhsDispatch":
+                    reply(["ok":true, "status":"not_sent", "code":"busy",
+                           "reason":"正在读取小红书公开页面，未发送邀约。请等读取结束后重新确认。"])
+                    return
+                case "xhsWatchCheck", "xhsLocalCheck":
+                    reply(["ok":true, "code":"busy"])
+                    return
+                case "xhsStatus", "xhsProbe":
+                    reply(failure("正在读取小红书公开页面，请稍后再检查连接。"))
+                    return
+                default: break  // Local receipts and other edits use no Chrome port.
+                }
+            }
+            reply(run())
+        }
+    }
+}
+
 @MainActor
 final class DeskBridge: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegate, WKUIDelegate {
     private let entry: URL
@@ -275,7 +319,7 @@ final class DeskBridge: NSObject, WKScriptMessageHandlerWithReply, WKNavigationD
         reader?.cancelReading()
     }
     func cancelAsk() { activeCall?.cancel() }
-    private let queue = DispatchQueue(label: "com.interviewdesk.operations", qos: .userInitiated)
+    private let operations = DeskOperations()
     private let connection = ConnectSession()
     private let appearance = AppearanceStore(app: "InterviewDeskPlus")
     private let connectionQueue = DispatchQueue(label: "com.interviewdesk.connect", qos: .utility)
@@ -309,7 +353,7 @@ final class DeskBridge: NSObject, WKScriptMessageHandlerWithReply, WKNavigationD
             }
             updatingRoutes = true
             let input = try? JSONSerialization.data(withJSONObject: payload)
-            queue.async { [runner] in
+            operations.serial.async { [runner] in
                 let result = input.map { runner.call($0) } ?? failure("请检查工作模式设置。")
                 DispatchQueue.main.async { [weak self] in
                     if result["ok"] as? Bool == true {
@@ -332,7 +376,7 @@ final class DeskBridge: NSObject, WKScriptMessageHandlerWithReply, WKNavigationD
             }
         }
         if op == "appearance" || op == "stickyLayout" {
-            queue.async { [appearance] in
+            operations.serial.async { [appearance] in
                 let result = appearance.call(payload)
                 DispatchQueue.main.async { replyHandler(result, nil) }
             }
@@ -503,8 +547,9 @@ final class DeskBridge: NSObject, WKScriptMessageHandlerWithReply, WKNavigationD
         }
         let showPairing = op == "state" && offerPairing
         if showPairing { offerPairing = false }
-        queue.async { [runner] in
-            let result = runner.call(input, chrome: ["xhsDispatch","xhsProbe","publicSearch","publicProfile"].contains(op))
+        operations.submit(op, run: { [runner] in
+            runner.call(input, chrome: ["xhsDispatch","xhsProbe","publicSearch","publicProfile"].contains(op))
+        }) { result in
             DispatchQueue.main.async {
                 var reply=result
                 if showPairing { reply["showPairing"] = true }
@@ -585,6 +630,9 @@ final class DeskApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
+        // The page chains search terms in JavaScript. Allow WebKit to slow
+        // down in the background without suspending the next promise callback.
+        if #available(macOS 14.0, *) { config.preferences.inactiveSchedulingPolicy = .throttle }
         bridge = DeskBridge(entry: entry, runner: .installed(in: .main))
         config.userContentController.addScriptMessageHandler(bridge, contentWorld: .page, name: "desk")
         let web = RecordingWebView(frame: .zero, configuration: config)
@@ -671,6 +719,50 @@ final class DeskApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
 signal(SIGPIPE, SIG_IGN)
 #if BRIDGE_TEST
+// Simulate a slow reader without touching the extension, an account or a project.
+private func testPublicLookupQueue() {
+    let ops = DeskOperations()
+    let started = DispatchSemaphore(value: 0), release = DispatchSemaphore(value: 0)
+    let first = DispatchSemaphore(value: 0), second = DispatchSemaphore(value: 0)
+    ops.submit("publicSearch", run: {
+        started.signal()
+        precondition(release.wait(timeout: .now()+5) == .success)
+        return [:]
+    }) { _ in first.signal() }
+    precondition(started.wait(timeout: .now()+5) == .success)
+    ops.submit("publicProfile", run: {
+        precondition(first.wait(timeout: .now()) == .success)
+        return [:]
+    }) { _ in second.signal() }
+    for op in ["write", "state", "xhsCandidate", "xhsDispatch", "xhsLocalCheck", "xhsWatchCheck", "xhsProbe", "xhsStatus"] {
+        let replied = DispatchSemaphore(value: 0)
+        ops.submit(op, run: {
+            precondition(["write", "state", "xhsCandidate"].contains(op))
+            return ["ran":true]
+        }) { result in
+            switch op {
+            case "xhsDispatch":
+                precondition(result["ok"] as? Bool == true && result["status"] as? String == "not_sent")
+                fallthrough
+            case "xhsLocalCheck", "xhsWatchCheck": precondition(result["code"] as? String == "busy")
+            case "xhsStatus", "xhsProbe": precondition(result["ok"] as? Bool == false)
+            default: precondition(result["ran"] as? Bool == true)
+            }
+            replied.signal()
+        }
+        precondition(replied.wait(timeout: .now()+2) == .success)
+    }
+    release.signal()
+    precondition(second.wait(timeout: .now()+5) == .success)
+    let ready = DispatchSemaphore(value: 0)
+    ops.submit("xhsDispatch", run: { ["ran":true] }) { result in
+        precondition(result["ran"] as? Bool == true)
+        ready.signal()
+    }
+    precondition(ready.wait(timeout: .now()+2) == .success)
+    print("PASS public reads, project edits and exclusive Chrome operations")
+}
+testPublicLookupQueue()
 let synthetic:Payload = ["op":"publicAI","job":"rank","prompt":"json 模拟公开资料","confirm":true]
 precondition(DomesticProvider.approved(synthetic) == .deepseek)
 precondition(DomesticProvider.approved(synthetic.merging(["private":"secret"]){_,v in v}) == nil)

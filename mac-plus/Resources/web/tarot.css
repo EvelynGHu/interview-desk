@@ -1,0 +1,85 @@
+/* One small tarot card that floats over 深度. */
+.tarot{position:absolute;left:0;top:0;z-index:20;width:120px;height:208px;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none;font-family:var(--look-serif);transition:opacity .25s}
+#deep{position:relative}
+.tarot.held{cursor:grabbing}
+.tarot.turning{transition:transform .62s cubic-bezier(.35,.1,.25,1),opacity .25s}
+.tarot.open{z-index:21}
+.tarot-float{width:100%;height:100%;perspective:760px;animation:tarot-float 6s ease-in-out infinite}
+.tarot:is(:hover,.held,.open) .tarot-float{animation-play-state:paused}
+@keyframes tarot-float{50%{transform:translateY(-4px)}}
+.tarot-card{position:relative;width:100%;height:100%;transform-style:preserve-3d;-webkit-transform-style:preserve-3d;transition:transform .62s cubic-bezier(.35,.1,.25,1)}
+.tarot.hidden .tarot-card{transform:rotateY(180deg)}
+/* Turned over it comes closer. Its back is made at that size, and only shrunk before. */
+.tarot.open .tarot-card{transform:rotateY(180deg) scale(var(--near,2.75))}
+.tarot:is(.open,.turning) .tarot-float{perspective:1500px}
+/* The fading is on the outside: on the turning part it would flatten the two sides. */
+.tarot.dealt{animation:tarot-deal .4s ease-out}
+@keyframes tarot-deal{from{opacity:0}}
+.tarot-front,.tarot-back{position:absolute;inset:0;border-radius:10px;overflow:hidden;backface-visibility:hidden;-webkit-backface-visibility:hidden;box-shadow:0 1px 2px rgb(40 26 10/22%),0 10px 26px rgb(30 18 8/30%)}
+.tarot-front{display:flex;flex-direction:column;padding:5px;background:#f6ecd8;color:#4d3518}
+.tarot-front::after{content:"";position:absolute;inset:2.5px;border:1px solid #b9924c;border-radius:8px;pointer-events:none}
+.tarot-art{flex:1;min-height:0;border-radius:5px 5px 2px 2px;overflow:hidden;background:#e4d3b2;box-shadow:0 0 0 1px #8a6a3466}
+.tarot-art img{display:block;width:100%;height:100%;object-fit:cover}
+.reversed .tarot-art img{transform:rotate(180deg)}
+.tarot-name{flex:none;height:23px;display:flex;align-items:center;justify-content:center;gap:6px;font-size:12px;font-weight:600;letter-spacing:1px;white-space:nowrap}
+.tarot-name i{font:500 10px/1 Georgia,"Times New Roman",serif;letter-spacing:.5px;color:#9a7434}
+.tarot-name small{font-size:10px;font-weight:500;letter-spacing:0;color:#9a4a34}
+.tarot-back{inset:auto;left:50%;top:50%;width:330px;height:572px;margin:-286px 0 0 -165px;transform:rotateY(180deg) scale(.363636);border-radius:14px;background:#f6ecd8;color:#46301a}
+.tarot-back::before{content:"";position:absolute;inset:7px;border:1px solid #b9924c;border-radius:9px;pointer-events:none}
+.tarot-text{height:100%;box-sizing:border-box;padding:22px 22px 20px;display:flex;flex-direction:column;justify-content:space-between;gap:6px;overflow:auto;scrollbar-width:none;text-align:left;font-size:14px;line-height:1.62}
+.tarot-text::-webkit-scrollbar{display:none}
+.tarot-text :is(p,h4){margin:0}
+.tarot-head{display:flex;gap:17px}
+.tarot-head img{flex:none;width:132px;height:199px;border-radius:5px;box-shadow:0 0 0 1px #f6ecd8,0 0 0 2px #b9924c}
+.tarot-head div{min-width:0;display:flex;flex-direction:column;align-items:flex-start}
+.tarot-text strong{margin-top:3px;font-size:22px;line-height:1.35;letter-spacing:2px;white-space:nowrap}
+.tarot-text em{font-style:normal;font-size:12.500px;color:#9a7434;white-space:nowrap}
+.tarot-text em i{margin-right:7px;font:500 13px/1 Georgia,"Times New Roman",serif}
+.reversed .tarot-text em{color:#9a4a34}
+.tarot-head p{width:100%;margin-top:9px;padding-top:8px;border-top:1px solid #b9924c80;line-height:1.55}
+.tarot-head p span{display:block}
+.tarot-element{display:flex;align-items:center;gap:4px;color:#735535;font-size:11.5px;margin:6px 0;white-space:nowrap}
+.tarot-text small{margin-top:auto;font-size:11.5px;line-height:1.45;color:#745535}
+.tarot-text> *{flex:none}
+.tarot-text section{display:grid;grid-template-columns:max-content 1fr;text-wrap:pretty}
+.tarot-text section h4{line-height:22.68px;margin-right:10px;font-size:12.5px;font-weight:600;letter-spacing:1px;color:#865618}
+.tarot-text section:last-of-type{text-wrap:balance;border-top:1px solid #b9924c80;padding-top:9px;font-weight:500;color:#5a3721}
+.tarot-text svg{width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:2;stroke-linejoin:round}
+.tarot-text svg.is-fire{color:#b04a2a}.tarot-text svg.is-air{color:#66788f}.tarot-text svg.is-water{color:#2f6c8f}.tarot-text svg.is-earth{color:#70762f}
+/* Face down: our own pattern, a star in a ring. */
+.tarot.covered .tarot-text{visibility:hidden}
+.tarot.covered .tarot-back{border-radius:27px;box-shadow:0 3px 6px rgb(40 26 10/22%),0 27px 70px rgb(30 18 8/30%);background:
+  radial-gradient(circle at 50% 50%,#e9cf93 0 8px,transparent 10px),
+  repeating-conic-gradient(from 0deg at 50% 50%,#d9b86a00 0 11deg,#d9b86a4d 11deg 12.200deg),
+  radial-gradient(circle at 50% 50%,#1f4f55 0 83px,#d9b86a 85px 88px,#2c6a6e 90px 110px,#d9b86a 112px 116px,#1f4f55 118px)}
+.tarot.covered .tarot-back::before{inset:11px;border:2.750px solid #d9b86a;border-radius:19px;box-shadow:inset 0 0 0 8px #1f4f55,inset 0 0 0 11px #d9b86a88}
+.tarot.gone{opacity:0;pointer-events:none}
+/* 飞出画框的鸟. Its words come from a table and have no signs of the zodiac. */
+.tarot-text em:empty{display:none}
+.tarot-text .tarot-work{margin:0;padding:0;border:0;line-height:1.5}
+.tarot-work b{display:block;font-weight:600;text-wrap:balance}
+.tarot-work span{font-size:12.500px;color:#735535}
+.tarot-text .tarot-wide{flex:0 1 auto;min-height:0;position:relative;margin:-3px -4px 0}
+.tarot-wide img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;filter:drop-shadow(0 0 .6px #6a4a1c) drop-shadow(0 2px 4px rgb(60 36 10/28%))}
+.tarot-head.wide{align-items:flex-end;justify-content:space-between;gap:14px}
+.tarot-head.wide .tarot-work{width:auto;text-align:right}
+.tarot-head.wide strong{margin:0;line-height:1.25}
+.tarot-head.wide>div{flex:none}
+.tarot-tall{flex:none}
+.tarot-head .tarot-tall img{width:100%;height:100%;object-fit:contain;border-radius:0;box-shadow:none;filter:drop-shadow(0 0 .6px #6a4a1c) drop-shadow(0 2px 4px rgb(60 36 10/28%))}
+.tarot-head.tall .tarot-work{width:100%;margin-top:10px;padding-top:10px;border-top:1px solid #b9924c80}
+.tarot-text nav{display:flex;flex-wrap:wrap;gap:2px 14px;font-size:11.5px;line-height:1.5}
+.tarot-text a{color:#865618;text-decoration:none;cursor:pointer;white-space:nowrap}
+.tarot-text a i{margin-right:5px;font-style:normal;color:#9a7f58}
+.tarot-text a:hover{text-decoration:underline;text-underline-offset:3px}
+/* Face down: the frame it was in, and the bird on its way. */
+.tarot-cover svg{stroke:none;fill:none;stroke-width:0}
+.tarot .gold{fill:#cfa656}.tarot .line{fill:none;stroke:#8d6a2c;stroke-width:.9}.tarot .bare{fill:#f0e4cb}
+.tarot svg .feather{fill:#fffaf0;stroke:#c9b58f;stroke-width:.7}
+.tarot svg .bird{fill:#fffaf0;stroke:#a98f63;stroke-width:.45;stroke-linejoin:round}.tarot svg .bird .far{fill:#e2d3b6}
+.tarot-cover{display:none}
+.tarot.bird.covered .tarot-cover{display:block;position:absolute;inset:0;border-radius:27px;overflow:hidden}
+.tarot.bird.covered .tarot-back{background:#24505a}
+.tarot-cover svg{width:100%;height:100%;fill:initial;stroke:none}.tarot-cover .line{stroke-width:2.500}.tarot-cover .bare{fill:#2f646d}
+.tarot.bird.covered .tarot-back::before{box-shadow:none}
+@media(prefers-reduced-motion:reduce){.tarot-float,.tarot.dealt{animation:none}.tarot-card{transition:none}}

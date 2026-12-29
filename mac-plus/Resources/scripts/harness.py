@@ -7,6 +7,7 @@ import os
 import re
 import stat
 import sys
+import unicodedata
 from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
@@ -17,7 +18,7 @@ BODY = ("invite", "outline", "private", "research", "channel", "interview", "ros
 MATERIAL = ("private", "research", "channel", "interview")
 OUTGOING = ("invite", "outline")
 LOG, TEXT, CARD = "进度.json", "工作稿.json", "选题卡.md"
-EDIT = ("new", "add", "record", "write", "brief", "archive", "undoPhase", "applyResearch", "categories", "sticky", "xhsSent", "xhsBind", "xhsReply", "xhsCandidate")
+EDIT = ("new", "add", "record", "write", "brief", "archive", "undoPhase", "applyResearch", "categories", "sticky", "profile", "leads", "material", "xhsSent", "xhsBind", "xhsReply", "xhsCandidate")
 RESEARCH_TABS = {"invite", "outline", "research", "channel", "private"}
 HISTORY = ("researchHistory", "saveResearchHistory")
 MAX_HISTORY_BYTES = 8 * 1024 * 1024
@@ -109,6 +110,11 @@ def read(folder):
 # No synthetic contact or progress event is created.
 CATEGORIES = "__desk_categories__"
 STICKY = "__desk_sticky__"
+# One document about the topic itself. Same fields as a person's public material.
+TOPIC = "__desk_material__"
+# The article being written. Same storage, so that sync and backups treat both alike.
+STORY = "__desk_story__"
+TOPIC_DOCS = {"material": TOPIC, "story": STORY}
 
 
 def categories(docs):
@@ -290,6 +296,103 @@ def add_event(folder, log, rows, req):
     commit(folder, log, rows, i)
 
 
+RECORDINGS = "Library/Application Support/InterviewDeskPlus/Recordings"
+
+
+def renamed_stores(folder, who, old, new, locks):
+    """Local material filed under a person's id and name: research history and recordings."""
+    def digest(*identity):
+        return hashlib.sha256(json.dumps(list(identity)).encode()).hexdigest()
+    history = folder / ".research-history"
+    audio = Path.home() / RECORDINGS
+    pairs = [(history / (digest(who, old) + ".json"), history / (digest(who, new) + ".json")),
+             (audio / digest(str(folder.parent), folder.name, who, old),
+              audio / digest(str(folder.parent), folder.name, who, new))]
+    result = []
+    for source, target in pairs:
+        if source.parent.is_symlink() or source.is_symlink() or not source.exists():
+            continue
+        empty = target.is_dir() and not target.is_symlink() and not any(target.iterdir())
+        require(empty or not os.path.lexists(target), "本机已有同名的录音或研究记录，请换一个写法。")
+        if source.is_dir():
+            # A running transcription holds this lock and still writes to the old folder.
+            import fcntl
+            fd = os.open(source, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            locks.append(fd)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise ValueError("这位受访者的录音还在处理，请等它结束再改名。") from None
+        result.append((source, target))
+    return result
+
+
+def edit_profile(folder, log, docs, rows, req):
+    """Correct how a person was registered. As with a corrected phase, the original
+    entry changes in place, so that no progress is invented."""
+    who = text(req, "id", required=True)
+    require(who in rows, "请核对受访者。")
+    row = rows[who]
+    name, role, via = text(req, "name", 80, True), text(req, "role", 500), text(req, "via", 500)
+    require(not re.search(r"[\x00-\x1f\x7f]", name + role + via), "姓名、身份和渠道不能包含换行或控制字符。")
+    require(all(name.casefold() != p["name"].casefold() for k, p in rows.items() if k != who),
+            "已有人使用该姓名，请先核对。若为同名，请加机构区分。")
+    mine = [record for record in log if record["item"]["id"] == who]
+
+    def holders(key):
+        return [record for record in mine if key in record["item"]]
+
+    def put(record, key, value):
+        item = dict(record["item"])
+        if value:
+            item[key] = value
+        else:
+            item.pop(key, None)
+        record["item"] = item
+
+    later = None
+    if name != row["name"]:
+        for record in holders("name"):
+            put(record, "name", name)
+    if role != row["role"]:
+        if role:
+            put((holders("role") or mine[:1])[-1], "role", role)
+        else:
+            for record in holders("role"):
+                put(record, "role", "")
+    if via != row["via"]:
+        used = holders("via")
+        if not used or used[-1] is mine[0]:
+            put(mine[0], "via", via)
+        else:
+            # A channel used in a later contact is history. Add the new one after it.
+            require(via, "这个渠道来自之后的进度记录，不能清空，可以改成新的渠道。")
+            later = dict(id=who, event="备注", via=via)
+    if later:
+        log.append(dict(logged=datetime.now().astimezone().isoformat(timespec="seconds"), item=later))
+    before = json.dumps(docs, ensure_ascii=False)
+    cat = req.get("cat", "")
+    require(isinstance(cat, str), "请核对分类。")
+    if cat.strip() != docs.get(who, {}).get("cat", ""):
+        edit_category(docs, rows, "assign", cat, who=who)
+    build(log, docs)
+    locks, done = [], []
+    try:
+        for source, target in renamed_stores(folder, who, row["name"], name, locks) if name != row["name"] else ():
+            os.rename(source, target)
+            done.append((source, target))
+        save(folder / LOG, log)
+    except BaseException:
+        for source, target in reversed(done):
+            os.rename(target, source)
+        raise
+    finally:
+        for fd in locks:
+            os.close(fd)
+    if json.dumps(docs, ensure_ascii=False) != before:
+        save(folder / TEXT, docs)
+
+
 def commit(folder, log, rows, item):
     apply(rows, item)
     log.append(dict(logged=datetime.now().astimezone().isoformat(timespec="seconds"), item=item))
@@ -449,7 +552,9 @@ XHS_PROFILE = re.compile(r"https://www\.xiaohongshu\.com/user/profile/([a-f0-9]{
 
 def xhs_candidate(folder, log, docs, rows, req):
     """Add a researched candidate. This entry point never updates an existing person."""
-    allowed = {"op", "project", "rev", "name", "role", "cat", "profile",
+    if "scope" in req:
+        require(not folder.is_symlink() and req["scope"] == notebook_scope(folder), SEARCH_SCOPE_ERROR)
+    allowed = {"op", "project", "rev", "scope", "name", "role", "cat", "profile",
                "channel", "note", "research", "invite", "newCategory"}
     require(not set(req).difference(allowed), "只接受候选人资料和邀约草稿。")
     name = text(req, "name", 80, True)
@@ -487,6 +592,39 @@ def xhs_candidate(folder, log, docs, rows, req):
     save(folder / LOG, log)
     save(folder / TEXT, docs)
     return pid
+
+
+def add_leads(folder, log, docs, rows, req):
+    """Add the search results a reporter picked. All of them, or none."""
+    people = req.get("people")
+    require(isinstance(people, list) and 0 < len(people) <= 10, "请勾选 1 到 10 位候选人。")
+    now = datetime.now().astimezone().isoformat(timespec="seconds")
+    added = []
+    for person in people:
+        require(isinstance(person, dict) and set(person) <= {"name", "role", "note", "cat", "research", "channel"},
+                "只接受候选人资料。")
+        name = text(person, "name", 80, True)
+        record = dict(id="p" + uuid4().hex[:10], event="候选", name=name)
+        for key in ("role", "note"):
+            if text(person, key, 500):
+                record[key] = text(person, key, 500)
+        require(not re.search(r"[\x00-\x1f\x7f]", name + record.get("role", "")), "姓名和身份不能包含换行或控制字符。")
+        require(all(name.casefold() != p["name"].casefold() for p in rows.values()),
+                "「" + name + "」已在名单中，请取消勾选后再试。")
+        cat, pid = text(person, "cat", 36), record["id"]
+        require(not cat or cat in categories(docs), "分类已变化，请刷新后重新选择。")
+        edit_category(docs, {pid: record}, "assign", cat, who=pid)
+        for tab in ("research", "channel"):
+            body = text(person, tab, 70000).replace("\r\n", "\n").replace("\r", "\n")
+            if body:
+                update_draft(docs[pid], tab, dict(body=body, origins="a" * (1 + body.count("\n"))))
+        apply(rows, record)
+        log.append(dict(logged=now, item=record))
+        added.append(pid)
+    build(log, docs)
+    save(folder / LOG, log)
+    save(folder / TEXT, docs)
+    return added[0]
 
 
 def awaiting_xhs(row):
@@ -531,9 +669,278 @@ def assist_settings(folder, changes=None):
         if changes:
             prefs.update(changes)
             save(path, prefs)  # desk.save writes a private temporary file, fsyncs and replaces.
-        return dict(ok=True, project=folder.name, find=prefs["find"],
-                    localWatch=not manual and not scheduled and prefs.get("localWatch", False),
-                    watch=not manual and scheduled and prefs["watch"], scheduled=scheduled, until=until)
+        result = dict(ok=True, project=folder.name, find=prefs["find"],
+                      localWatch=not manual and not scheduled and prefs.get("localWatch", False),
+                      watch=not manual and scheduled and prefs["watch"], scheduled=scheduled, until=until)
+        local = notebook_path(folder, "findResults")
+        if not local.is_symlink() and local.is_file():
+            result["hasFindResults"] = True
+        return result
+
+
+def notebook_scope(folder):
+    # Mac-only. Recreating a deleted topic under the old name must not revive its data.
+    info = folder.stat()
+    identity = os.fsencode(folder) + b"\0" + str(info.st_ino).encode()
+    return hashlib.sha256(identity).hexdigest()
+
+
+def notebook_path(folder, key):
+    name = notebook_scope(folder) + "-" + key + ".json"
+    return Path.home() / "Library/Application Support/InterviewDeskPlus/Notebook" / name
+
+
+def notebook_flags(folder):
+    # Presence only. No local notes in normal state, phone snapshots or model packets.
+    return {flag: True for key, flag in (("learning", "hasLearning"), ("evidence", "hasEvidence"))
+            if notebook_path(folder, key).is_file()}
+
+
+# Only these fixed technique codes and integer counts may leave a topic.
+# In particular, never promote someone's free-text rule or any example wording.
+HABIT_TARGETS = frozenset(("经过", "时间线", "钱的去向", "数字口径", "例外", "核实", "选择", "感受", "对照"))
+HABIT_KEYS = HABIT_TARGETS.union(("短问", "sceneOpen", "echo", "clarify", "probeNumber", "contrast", "verify", "shortFollow"))
+HABIT_TRIGGERS = frozenset(("vague", "amount", "turn", "secondhand", "emotion", "choice", "cost"))
+HABIT_SIGNALS = ("added", "edited", "spoken", "extra")
+
+
+def habit_profile(folder, req):
+    require(req.get("project") == folder.name and set(req) == {"op", "project", "key"},
+            "跨选题问法仅供读取。请在对应的采访里修改问法。")
+
+    def approved(items):
+        if not isinstance(items, list):
+            return set()
+        return {s for s in items if isinstance(s, str) and s in HABIT_KEYS}
+
+    def approved_links(items, focus):
+        if not isinstance(items, list):
+            return set()
+        return {(pair[0], pair[1]) for pair in items
+                if isinstance(pair, list) and len(pair) == 2 and all(isinstance(s, str) for s in pair)
+                and pair[0] in HABIT_TRIGGERS and pair[1] in HABIT_TARGETS and pair[1] in focus}
+
+    counts, links = {}, {}
+    people = projects = 0
+    root = folder.parent
+    # Like project_trash, take the root lock before an individual topic lock.
+    # Recompute on demand so withdrawing consent or deleting a topic takes
+    # effect without keeping a second copy of anyone's data.
+    with project_lock(root, write=False):
+        names = project_names(root)
+        require(folder.name in names, "选题列表已变化，请刷新后再试。")
+        for name in names:
+            try:
+                topic = child(root, name)
+                if topic.stat().st_uid != os.getuid() or any((topic / f).is_symlink() for f in (CARD, LOG, TEXT)):
+                    continue
+                path = notebook_path(topic, "learning")
+                if path.lstat().st_nlink != 1 or path.parent.parent.is_symlink():
+                    continue
+                book = notebook(topic, {"op": "deskLocal", "key": "learning", "project": name})["value"]
+            except (OSError, ValueError):
+                # Missing, unreadable or malformed notebooks contribute nothing.
+                continue
+            rows = book.get("people")
+            if not isinstance(rows, dict):
+                continue
+            seen, seen_links = set(), set()
+            for pid, row in rows.items():
+                if not pid.strip() or not isinstance(row, dict) or row.get("share") is not True:
+                    continue
+                focus = approved(row.get("focus"))
+                if not focus:
+                    continue
+                people += 1
+                for key in sorted(focus):
+                    if key not in counts:
+                        counts[key] = dict.fromkeys(("people", "projects", *HABIT_SIGNALS), 0)
+                    counts[key]["people"] += 1
+                    counts[key]["projects"] += int(key not in seen)
+                seen.update(focus)
+                signals = row.get("signals")
+                if isinstance(signals, dict):
+                    for source in HABIT_SIGNALS:
+                        for key in focus & approved(signals.get(source)):
+                            counts[key][source] += 1
+                for pair in approved_links(row.get("links"), focus):
+                    if pair not in links:
+                        links[pair] = dict(trigger=pair[0], target=pair[1], people=0, projects=0)
+                    links[pair]["people"] += 1
+                    links[pair]["projects"] += int(pair not in seen_links)
+                    seen_links.add(pair)
+            projects += int(bool(seen))
+    value = dict(people=people, projects=projects, counts=counts)
+    repeated = [link for link in links.values() if link["people"] >= 2]
+    if repeated:
+        value["links"] = sorted(repeated, key=lambda r: (-r["people"], -r["projects"], r["trigger"], r["target"]))
+    return dict(ok=True, project=folder.name, version="", value=value)
+
+
+SEARCH_SCOPE_ERROR = "选题已变化，请重新打开找人页面。"
+PUBLIC_NOTE = re.compile(r"https://www\.xiaohongshu\.com/explore/[0-9a-f]{24}")
+CONTACT_STATES = ("entry", "restricted", "declined", "none")
+# Keep the public reader's contact and credential exclusions at the local
+# storage boundary too. Only canonical note links are allowed outside text.
+PRIVATE_MARKER = re.compile(
+    r"[@✉📧📩📮☎📞📱💌🛰🧣🔗?&=]|https?:|www\.|[a-z0-9]\.(?:com|cn|io|net|org|co|me|xyz|app)(?![a-z0-9])"
+    r"|token|xsec|sessionid|cookie|bearer|apikey|password:|[a-z0-9]{24,}"
+    r"|微[信芯❤]|加[我v薇微]|私信|私聊|私我|邮箱|邮件|电邮|联系|电话|手机[号码]|小红书号|红薯号|公众号|商务"
+    r"|加群|企微|wechat|e?mail:|(?:qq|vx|wx|v信|v号|薇信|绿泡泡|小绿书)(?:[:a-z0-9]|$)", re.I)
+
+
+def check_find_results(value):
+    """Validate the same narrow public projection on both save and reload."""
+    error = "找人结果格式异常或含有非公开信息，未保存或导入。"
+
+    def safe(s, limit):
+        if not (type(s) is str and 0 < len(s) <= limit and s == s.strip() and
+                not re.search(r"[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ud800-\udfff\ufeff]", s)):
+            return False
+        compact = re.sub(r"[\s·_()-]", "", unicodedata.normalize("NFKC", s.rstrip("？?")))
+        return not PRIVATE_MARKER.search(compact) and not re.search(
+            r"[\d零〇一二三四五六七八九壹贰叁肆伍陆柒捌玖幺]{6}", re.sub(r"[.,、/]", "", compact))
+
+    def terms(items):
+        return type(items) is list and 1 <= len(items) <= 8 and all(safe(s, 80) for s in items)
+
+    if value == {}:
+        return
+    require(type(value) is dict and set(value) == {"terms", "done", "at", "records"} and terms(value["terms"])
+            and type(value["done"]) is int and 0 <= value["done"] <= len(value["terms"])
+            and type(value["at"]) is int and 0 <= value["at"] <= 8_640_000_000_000_000
+            and type(value["records"]) is list and len(value["records"]) <= 1000, error)
+    seen = set()
+    for row in value["records"]:
+        require(type(row) is dict and set(row) - {"contact"} == {"uid", "name", "titles", "links", "terms", "skipped"}
+                and ("contact" not in row or row["contact"] in CONTACT_STATES), error)
+        uid, titles, links = row["uid"], row["titles"], row["links"]
+        require(type(uid) is str and re.fullmatch("[0-9a-f]{24}", uid) and uid not in seen
+                and safe(row["name"], 48) and terms(row["terms"]) and type(row["skipped"]) is bool
+                and type(titles) is list and len(titles) <= 3 and all(safe(s, 80) for s in titles)
+                and type(links) is list and len(links) <= len(titles)
+                and all(type(s) is str and PUBLIC_NOTE.fullmatch(s) for s in links), error)
+        seen.add(uid)
+
+
+def notebook(folder, req):
+    key = req.get("key")
+    if key == "habits":
+        return habit_profile(folder, req)
+    review = key == "findResults"
+    writing = "value" in req
+    fields = {"op", "project", "key"}
+    if writing or not review:
+        fields.update(("version", "value"))
+    if review and writing:
+        fields.add("scope")
+    require(req.get("project") == folder.name and key in ("learning", "evidence", "findResults")
+            and set(req) <= fields, "请核对本机资料的选题与类型。")
+    error = "本机资料格式或权限有变化，请检查文件后再试。"
+    cap = 12 * 1024 * 1024
+    with project_lock(folder, write=writing):
+        require(folder.is_dir(), "请重新打开选题。")
+        path = notebook_path(folder, key)
+        if review:
+            scope = notebook_scope(folder)
+            require(not folder.is_symlink() and not path.parent.parent.is_symlink(), error)
+            if writing:
+                require(req.get("scope") == scope, SEARCH_SCOPE_ERROR)
+        if writing:
+            path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if path.parent.exists() or path.parent.is_symlink():
+            meta = path.parent.lstat()
+            require(stat.S_ISDIR(meta.st_mode) and meta.st_uid == os.getuid() and not meta.st_mode & 0o077, error)
+        try:
+            meta = path.lstat()
+        except FileNotFoundError:
+            value, version = {}, ""
+        else:
+            require(stat.S_ISREG(meta.st_mode) and meta.st_uid == os.getuid() and (not review or meta.st_nlink == 1)
+                    and not meta.st_mode & 0o077 and meta.st_size <= cap, error)
+            raw = path.read_bytes()
+            version = hashlib.sha256(raw).hexdigest()
+            try:
+                value = json.loads(raw)
+                require(isinstance(value, dict), error)
+            except (RecursionError, ValueError):
+                raise ValueError(error) from None
+        if review and not writing:
+            check_find_results(value)
+        if writing:
+            require(req.get("version") == version, "这份本机资料已在别处修改。请先保留手上的文字，重新打开核对。")
+            value = req["value"]
+            require(isinstance(value, dict), error)
+            if review:
+                check_find_results(value)
+            try:
+                size = len(json.dumps(value, ensure_ascii=False, allow_nan=False, indent=2).encode())
+            except (RecursionError, ValueError):
+                raise ValueError(error) from None
+            require(size <= cap, "本机资料超过 12 MB，请精简摘录或对照样本。")
+            if not value:
+                if version:
+                    path.unlink()
+                version = ""
+            else:
+                save(path, value)
+                version = hashlib.sha256(path.read_bytes()).hexdigest()
+        result = dict(ok=True, project=folder.name, version=version)
+        if not writing:
+            result["value"] = value
+            if review:
+                result["scope"] = scope
+        return result
+
+
+def deep_layout(folder, req):
+    """Which documents are open side by side. Geometry only, kept on this Mac, never synchronized."""
+    directory = Path.home() / "Library/Application Support/InterviewDeskPlus/Deep"
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    meta = directory.lstat()
+    require(stat.S_ISDIR(meta.st_mode) and meta.st_uid == os.getuid(), "请检查本机的窗口布局目录。")
+    path = directory / (hashlib.sha256(os.fsencode(folder)).hexdigest() + ".json")
+    if "look" in req:
+        look = req["look"]
+        require(isinstance(look, dict) and look.get("effect") in ("auto", "random", "off", "season", "spring", "summer",
+                    "autumn", "winter", "night", "beach", "pond", "garden", "light", "stars", "cat", "doze", "claw",
+                    "rain", "train", "seat", "laundry", "ocean", "forest", "ants", "plane", "spider", "vine", "windows",
+                    "talk", "circus")
+                and look.get("when") in ("idle", "always"), "请重新选择特效。")
+        shade, where, plain = look.get("shade", 0), look.get("where", ""), look.get("plain", False)
+        require(type(plain) is bool, "请重新选择色卡。")
+        require(type(shade) is int and -5 <= shade <= 5, "请重新选择深浅。")
+        require(isinstance(where, str) and len(where) <= 200 and where.isprintable(), "请重新选择特效放在哪一栏。")
+        deck = look.get("deck", "bird")
+        require(deck in ("bird", "mucha"), "请重新选择塔罗牌。")
+        # The usual deck goes without saying.
+        save(directory / "look.json", dict(effect=look["effect"], when=look["when"], shade=shade, where=where, plain=plain,
+                                           **({} if deck == "bird" else {"deck": deck})))
+        return dict(ok=True, project=folder.name)
+    if "value" in req:
+        value = req["value"]
+        require(isinstance(value, dict) and set(value) <= {"docs", "cols", "rows"}
+                and all(isinstance(v, list) and len(v) <= 5 for v in value.values())
+                and len(json.dumps(value)) <= 4096, "窗口布局格式不正确。")
+        save(path, value)
+        return dict(ok=True, project=folder.name)
+    def stored(item):
+        # An unreadable arrangement is not worth an error. Start with a fresh one.
+        try:
+            info = item.lstat()
+            require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and info.st_size <= 8192, "")
+            value = json.loads(item.read_text(encoding="utf-8"))
+        except (OSError, ValueError, RecursionError):
+            return None
+        return value if isinstance(value, dict) else None
+    look = stored(directory / "look.json") or {}
+    # A retired, explicitly chosen effect should stay quiet, even on an older card.
+    if look.get("effect") == "paw":
+        look = {**look, "effect": "off", "plain": look.get("plain", False)}
+    if "plain" not in look:  # Written before 1.31. What was switched off stays off, all others start with 自动.
+        off = "off" in (look.get("season"), look.get("when"))
+        look = {"effect": "off" if off else "auto", "shade": look.get("shade", 0)}
+    return dict(ok=True, project=folder.name, value=stored(path), look=look)
 
 
 def xhs_watch_check(folder, req):
@@ -805,7 +1212,14 @@ def public_lookup(folder, req):
     import time, xhs_transport
     profile = req["op"]=="publicProfile"
     field="uid" if profile else "query"
-    require(set(req)=={"op","project",field}, "仅接受检索词或本人主页编号。")
+    require(set(req)-{"scope"}=={"op","project",field}, "仅接受检索词或本人主页编号。")
+
+    def check_scope():
+        if "scope" in req:
+            require(folder.is_dir() and not folder.is_symlink() and req["scope"] == notebook_scope(folder),
+                    SEARCH_SCOPE_ERROR)
+
+    check_scope()
     value = text(req,field,24 if profile else 80,True)
     if profile:
         require(re.fullmatch("[0-9a-f]{24}",value),"请填写本人小红书主页。")
@@ -818,13 +1232,32 @@ def public_lookup(folder, req):
         result=xhs_transport.request(dict(op=req["op"],account=account,expires=time.time()+25,**{field:value}),timeout=27)
     except xhs_transport.TransportError:
         raise ValueError("Chrome 未连接或检查超时。请先确认扩展已运行。") from None
+    check_scope()
     require(isinstance(result,dict) and result.get("status")=="not_sent","没有收到只读结果。")
     code=result.get("code")
-    messages={"invalid":"请在 Chrome 重新加载 1.2.0 或以上版本的小红书扩展，并检查关键词。",
+    messages={"invalid":"请检查搜索词，去掉联系方式或链接，或在 Chrome 重新加载小红书扩展。",
               "login":"请先在 Chrome 登录小红书。","account":"请核对当前 Chrome 使用的小红书账号。",
               "verify":"小红书需要你在 Chrome 完成验证。","no_window":"请先打开常用的 Chrome 窗口。",
               "target":"未核实本人账号，请手动检查该主页。","busy":"扩展正在执行其他任务，稍后再试。",
-              "tab_changed":"标签页已切换，已停止读取。"}
+              "tab_changed":"小红书后台页被打开、移动或关闭，已停止读取。重试时请让新标签页留在后台。",
+              "page_changed":"小红书跳转到了其他页面，已停止读取。请在 Chrome 核对页面后重试。",
+              "blocked":"小红书页面有弹窗、笔记详情或私信窗口。请在 Chrome 关闭遮挡后重试。",
+              "account_missing":"页面上没有找到可核对的「我」入口，请在 Chrome 检查小红书登录状态。",
+              "profile_missing":"没有识别出作者主页的姓名，请在 Chrome 核对主页。",
+              "cards_missing":"没有加载出搜索结果，请在 Chrome 确认小红书能正常显示笔记。",
+              "authors_missing":"搜到了笔记，但没有可核实的作者和标题，请换一组搜索词。",
+              "header_missing":"小红书页头结构有变化，无法确认页面是否被遮挡。",
+              "page":"小红书页面读取中断，请检查扩展是否能访问该页面。",
+              "expired":"本次读取超时，请检查小红书能否正常打开。",
+              "timeout":"小红书页面加载超时，请稍后重试。"}
+    if code in ("tab_changed","blocked"):
+        # An already running Chrome worker may still use the old URL or overlay check.
+        try:
+            version=xhs_transport.request({"op":"ping"},timeout=2).get("version","")
+        except (xhs_transport.TransportError,AttributeError):
+            version=""
+        if version in ("1.2.0","1.2.1") or (code=="blocked" and version=="1.2.2"):
+            messages[code]="Chrome 仍在使用旧版扩展。请在 chrome://extensions 重新加载「采访台增强版 · 小红书约访」后再试。"
     require(code=="public_ok",messages.get(code,"没能读取可核实的公开信息。请检查登录状态或改用公开网页检索。"))
     items=result.get("items")
     require(isinstance(items,list) and (len(items)==1 if profile else len(items)<=8),"公开结果数量异常。")
@@ -844,8 +1277,12 @@ def public_lookup(folder, req):
         links=item.get("links")
         require(name and isinstance(titles,list) and len(titles)<=(6 if profile else 3) and
                 isinstance(links,list) and len(links)<=len(titles) and
-                all(isinstance(s,str) and re.fullmatch(r"https://www\.xiaohongshu\.com/explore/[0-9a-f]{24}",s) for s in links),"请直接核对原帖。")
-        out.append(dict(uid=uid,name=name,bio=bio,links=links,titles=[clean(s,80) for s in titles]))
+                all(isinstance(s,str) and PUBLIC_NOTE.fullmatch(s) for s in links),"请直接核对原帖。")
+        card=dict(uid=uid,name=name,bio=bio,links=links,titles=[clean(s,80) for s in titles])
+        if "contact" in item:
+            require(item["contact"] in CONTACT_STATES, "无法确认公开联系入口，请直接核对主页。")
+            card["contact"]=item["contact"]
+        out.append(card)
     require(assist_settings(folder)["find"], "已关闭找人，本次结果不再使用。")
     return dict(ok=True,items=out)
 
@@ -917,7 +1354,7 @@ def run(root, req):
     if op in ("deletedProjects", "trashProject", "restoreProject"):
         require(not root.expanduser().is_symlink(), "请检查采访工作目录。")
         return project_trash(root.expanduser().resolve(), req)
-    require(op in EDIT + HISTORY + ("state", "plan", "xhsInbox", "xhsCatalog", "xhsDispatch", "xhsProbe", "assistSettings", "xhsWatchCheck", "xhsLocalCheck", "publicSearch", "publicProfile"), "不支持此操作，采访台不代发消息")
+    require(op in EDIT + HISTORY + ("state", "plan", "xhsInbox", "xhsCatalog", "xhsDispatch", "xhsProbe", "assistSettings", "xhsWatchCheck", "xhsLocalCheck", "publicSearch", "publicProfile", "deepLayout", "deskLocal"), "不支持此操作，采访台不代发消息")
     root = root.expanduser().resolve()
     if op == "new":
         root.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -935,6 +1372,11 @@ def run(root, req):
             (folder/CARD).write_text(card + "\n", encoding="utf-8")
             projects.append(name)
     require(folder.is_dir() and name in projects, "没有找到该选题，请刷新列表")
+    if op == "deskLocal":
+        return notebook(folder, req)
+    if op == "deepLayout":
+        require(req.get("project") == name, "请指定选题。")
+        return deep_layout(folder, req)
     if op in ("publicSearch","publicProfile"):
         require(req.get("project")==name,"请指定选题。")
         return public_lookup(folder,req)
@@ -1017,6 +1459,15 @@ def run(root, req):
                 require(action != "assign" or "name" in req, "请选择分类或取消分类。")
                 edit_category(docs, rows, action, req.get("name", ""), req.get("old", ""), text(req, "id"))
                 save(folder / TEXT, docs)
+            elif op == "material":
+                key = TOPIC_DOCS.get(req.get("doc", "material"))
+                require(key and key not in rows, "请核对选题文档的存储位置。")
+                update_draft(docs.setdefault(key, {}), "research", req)
+                save(folder / TEXT, docs)
+            elif op == "leads":
+                who = add_leads(folder, log, docs, rows, req)
+            elif op == "profile":
+                edit_profile(folder, log, docs, rows, req)
             elif op == "sticky":
                 require(STICKY not in rows, "请核对便利贴存储位置。")
                 require(isinstance(req.get("body"), str) and len(req["body"]) <= 20000, "便利贴最多可写两万字。")
@@ -1076,8 +1527,8 @@ def run(root, req):
         preview_stages(log, docs, rows)
         links = [{"label":n,"url":url} for n,url in re.findall(r"\[([^\]\n]+)\]\((https://[^\s\)]+)\)",card)]
         return dict(ok=True, projects=projects,project=name,rev=revision,people=people,card=card,
-                    categories=categories(docs),sticky=docs.get(STICKY,{}).get("body",""),
-                    title=title_of(card,name),links=links,added=who if op=="add" else "",suggestions=pending_drafts(folder, rows))
+                    categories=categories(docs),sticky=docs.get(STICKY,{}).get("body",""),material=docs.get(TOPIC,{}),story=docs.get(STORY,{}),
+                    title=title_of(card,name),links=links,added=who if op in ("add", "leads") else "",suggestions=pending_drafts(folder, rows), **notebook_flags(folder))
 
 
 if __name__ == "__main__":

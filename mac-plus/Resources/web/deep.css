@@ -1,0 +1,226 @@
+/* 深度: the whole window for a few documents. Each one scrolls on its own. */
+body:has(#deep) #top{display:none}
+#deep{flex:1;min-height:0;display:flex;flex-direction:column;background:var(--paper)}
+.deep-bar{display:flex;align-items:center;flex-wrap:wrap;gap:0 10px;flex:none;padding:0 12px;background:var(--side);border-bottom:1px solid var(--line)}
+.deep-bar>.btn{flex:none;height:34px;padding:0 10px;color:var(--pine)}
+.deep-back{max-width:21vw;min-width:0}
+.deep-back span{overflow:hidden;text-overflow:ellipsis}
+.deep-bar>.btn:hover:not(:disabled){background:var(--mint)}
+#deep #lib-tools{flex:1 1 0;min-width:0;padding:7px 0;border:0;background:transparent;flex-wrap:nowrap}
+#deep #lib-tools>*{flex-shrink:0}
+#deep #lib-tools .fill{flex:1 1 0;min-width:0}
+#deep #lib-tools .paper-break{display:none}
+#deep #lib-save{font-size:12px;color:var(--muted);white-space:nowrap}
+#deep #lib-issue:not([hidden]){order:9;flex:1 0 100%;margin-inline:-12px;padding:6px 16px;border-top:1px solid var(--line);border-bottom:0}
+.deep-cols{flex:1;min-height:0;display:flex;overflow:hidden}
+.deep-col,.deep-pane{display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden}
+/* The page of each pane, its text and everything that is written on it come from the
+   colour card in cards.js. A dark page has the class dim. */
+.deep-pane{flex:1 1 0;position:relative;isolation:isolate;container-type:inline-size;background:var(--page);transition:background-color .25s}
+.deep-head{flex:none;display:flex;align-items:center;gap:3px;height:37px;padding:0 5px 0 14px;overflow:hidden;cursor:grab;user-select:none;-webkit-user-select:none;background:var(--bar);color:var(--on-bar);transition:background-color .2s,color .2s}
+.deep-pane.on .deep-head{background:var(--glow);color:var(--on-glow)}
+.deep-head small{flex:none;white-space:nowrap;font-variant-numeric:tabular-nums;color:inherit;opacity:.86}
+.deep-name{min-width:0;gap:4px;font-size:13px;font-weight:600;cursor:inherit}
+.deep-name,.deep-name:hover:not(:disabled){color:inherit;background:none}
+.deep-name span{overflow:hidden;text-overflow:ellipsis}
+.deep-name svg{color:inherit;opacity:.7}
+.deep-head .icon{flex:none;width:26px;height:26px;color:inherit}
+.deep-head .icon svg{width:14px;height:14px}
+.deep-outline{flex:none;position:relative;display:grid;place-items:center;width:28px;height:26px;margin-left:3px;border-radius:7px}
+.deep-outline:is(:hover,:focus-within),.deep-head .icon:hover:not(:disabled){background:color-mix(in srgb,currentColor 17%,transparent);color:inherit}
+.deep-head :focus-visible{outline-color:currentColor}
+.deep-outline select{position:absolute;inset:0;width:100%;height:100%;padding:0;opacity:0;cursor:pointer}
+.deep-one [data-do=deep-drop]{display:none}
+.deep-scroll{flex:1;min-height:0;overflow:hidden auto;overscroll-behavior:contain;display:flex;flex-direction:column;
+  padding:8px max(clamp(9px,5cqw,44px),calc((100cqw - 780px)/2)) 0}
+.deep-scroll article{flex:1 0 auto;display:flex;flex-direction:column;position:relative;min-width:0}
+#deep .lib-body{flex:1 0 auto;position:relative;margin:0;padding:8px 0 38vh;font-size:15.5px;line-height:1.9;word-break:normal;
+  --ink:var(--text);--pine:var(--text);--muted:var(--soft);--line:var(--soft);color:var(--text);caret-color:var(--text)}
+#deep .fmt-red{color:var(--red)}
+#deep .fmt-blue{color:var(--blue)}
+#deep .fmt-green{color:var(--green)}
+#deep .fmt-purple{color:var(--violet)}
+#deep .fmt-highlight{background:var(--marker);color:#2f2708;text-shadow:none;--red:#a5272c;--blue:#155695;--green:#11623d;--violet:#71369a}
+#deep .fmt-highlight.fmt-red{color:var(--red)}
+#deep .fmt-highlight.fmt-blue{color:var(--blue)}
+#deep .fmt-highlight.fmt-green{color:var(--green)}
+#deep .fmt-highlight.fmt-purple{color:var(--violet)}
+#deep .lib-body .fmt-comment{background:color-mix(in srgb,var(--text) 12%,transparent);box-shadow:inset 0 -2px color-mix(in srgb,var(--text) 62%,transparent)}
+#deep .lib-body .fmt-comment:is(:hover,.is-current){background:color-mix(in srgb,var(--text) 22%,transparent);box-shadow:inset 0 -3px var(--text)}
+/* Fixed values: a variable that a browser does not resolve here would hide the selection. */
+#deep .lib-body::selection,#deep .lib-body *::selection{background:#14305c3d}
+#deep .dim .lib-body::selection,#deep .dim .lib-body *::selection{background:#ffffff47}
+#deep .dim .lib-body::highlight(paper-proposal){background-color:#ffe08a;color:#2f2708}
+.dim .deep-scroll{color-scheme:dark}
+.dim .paper-margin{color-scheme:light}
+#deep .lib-body[aria-readonly=true]{cursor:auto}
+:root[data-typography=serif] #deep .lib-body{font-family:var(--look-serif);font-weight:500}
+#deep .paper-empty::before,#deep [aria-readonly=true]:empty::before{content:attr(data-placeholder);position:absolute;inset:8px 0 auto;color:var(--muted);font-size:14px;pointer-events:none;user-select:none;-webkit-user-select:none}
+@container (max-width:300px){.deep-count{display:none}}
+@container (max-width:170px){.deep-head{padding-left:9px}.deep-outline,.deep-name svg{display:none}}
+@container (max-width:110px){.deep-head [data-do=deep-drop]{display:none}}
+
+/* Comments open below the marked words, so a narrow pane keeps its full width for text. */
+#deep .paper-margin{position:absolute;top:0;right:0;width:min(260px,96%);min-height:0!important;pointer-events:none;z-index:4}
+#deep .paper-card{display:none}
+#deep .paper-card.is-current,#deep .paper-margin #paper-comment:not([hidden]){display:block;margin-top:36px;pointer-events:auto;box-shadow:0 8px 26px rgb(30 20 50/16%)}
+#deep .paper-card.is-current:before,#deep .paper-margin #paper-comment:before{top:-5px;left:auto;right:26px;border-width:1px 0 0 1px}
+
+/* Dividers. The line is thin, the area that takes the pointer is not. */
+.deep-split{flex:0 0 2px;position:relative;z-index:5;background:var(--paper);touch-action:none;outline:none;user-select:none;-webkit-user-select:none}
+.deep-split::after{content:"";position:absolute;inset:0 -4px}
+.deep-split[data-axis=x]{cursor:col-resize}
+.deep-split[data-axis=y]{cursor:row-resize}
+.deep-split[data-axis=y]::after{inset:-4px 0}
+.deep-split:is(:hover,:focus-visible,.on){background:var(--pine);box-shadow:0 0 0 1px var(--pine)}
+/* Without a colour card all pages have the same paper, so the line between them has to show. */
+.plain .deep-split:not(:hover,:focus-visible,.on){background:var(--edge)}
+.deep-resizing-x,.deep-resizing-x *{cursor:col-resize!important}
+.deep-resizing-y,.deep-resizing-y *{cursor:row-resize!important}
+
+/* Folded: a strip with the name. */
+.shut>.deep-scroll,.deep-col.shut .deep-scroll,:is(.deep-col.shut,.deep-pane.shut) .deep-head>:not(.deep-name){display:none}
+.deep-col.shut,.deep-pane.shut{cursor:pointer}
+:is(.deep-col.shut,.deep-pane.shut):hover .deep-head{background:var(--glow);color:var(--on-glow)}
+.deep-pane.shut .deep-head,.deep-col.shut .deep-head{cursor:pointer}
+.deep-col.shut .deep-pane{flex:1 1 0!important;container-type:normal}
+.deep-col.shut .deep-head{height:100%;width:100%;padding:14px 0;flex-direction:column;align-items:center;justify-content:flex-start}
+.deep-col.shut .deep-name{min-height:0;max-height:100%}
+.deep-col.shut .deep-name span{display:block;max-height:100%;writing-mode:vertical-rl;letter-spacing:1px}
+.deep-col.shut .deep-name svg,.deep-pane.shut .deep-name svg{display:none}
+
+.deep-moving{opacity:.45}
+.deep-target::after{content:"";position:absolute;inset:0;z-index:6;pointer-events:none;border:2px solid var(--pine);background:color-mix(in srgb,var(--pine) 9%,transparent)}
+.deep-ghost{position:fixed;left:0;top:0;z-index:60;padding:5px 12px;border-radius:8px;background:var(--pine);color:#fff;font-size:13px;font-weight:600;pointer-events:none;box-shadow:0 6px 20px rgb(30 20 50/24%)}
+.deep-carrying,.deep-carrying *{cursor:grabbing!important}
+
+/* Choosing documents. */
+.deep-find{margin-bottom:10px}
+.deep-list{max-height:min(46vh,420px);overflow:auto;margin-inline:-8px;padding-inline:8px}
+.deep-who{display:grid;grid-template-columns:minmax(86px,148px) minmax(0,1fr);gap:4px 14px;align-items:center;padding:9px 0;border-bottom:1px solid var(--line)}
+.deep-who:last-child{border-bottom:0}
+.deep-who>div{min-width:0;display:flex;flex-wrap:wrap;gap:6px}
+.deep-who>div:first-child{display:block}
+.deep-who strong,.deep-who small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.deep-who strong{font-size:14px;font-weight:600}
+dialog .deep-chip{height:30px;padding:0 11px;border:1px solid var(--line);border-radius:8px;font-size:13px;gap:5px;white-space:nowrap}
+.deep-chip:hover{border-color:var(--pine)}
+.deep-chip.blank{color:var(--muted);border-style:dashed}
+.deep-chip[aria-pressed=true]{background:var(--pine);border:1px solid var(--pine);color:#fff}
+.deep-chip[aria-pressed=true]:hover:not(:disabled){color:#fff}
+.deep-chip.open{background:var(--mint);color:var(--pine)}
+.deep-chip i{font:600 11px/1 -apple-system,BlinkMacSystemFont,sans-serif;font-variant-numeric:tabular-nums}
+.deep-chip i:empty{display:none}
+.deep-plan{display:flex;align-items:center;gap:12px;margin-top:14px}
+.deep-mini{display:flex;gap:2px;width:78px;height:46px;flex:none;border-radius:6px;overflow:hidden;background:var(--side)}
+.deep-mini span{flex:1;display:flex;flex-direction:column;gap:2px;min-width:0}
+.deep-mini i{flex:1;display:grid;place-items:center;background:var(--mint);color:var(--pine);font:600 10px/1 -apple-system,BlinkMacSystemFont,sans-serif}
+#top [data-do=deep]{border-color:var(--line);color:var(--pine)}
+@media(max-width:1000px){#top [data-do=deep]{padding:0 10px}}
+@media(max-width:1130px){#deep #lib-tools{gap:1px}#deep #lib-tools button{min-width:27px}#deep #lib-tools .lib-sep{margin-inline:2px}#deep #lib-tools [data-fmt-color]{min-width:22px}#deep #lib-tools [data-fmt=highlight]{padding-inline:4px}}
+/* In the narrowest window only the tick is left of the note that everything is saved. */
+@media(max-width:1040px){#deep .deep-back{max-width:14vw}}
+@media(max-width:1000px){#deep #lib-save{min-width:0}#deep #lib-save[data-state=saved]{font-size:0}#deep #lib-save[data-state=saved]::before{font-size:12px;margin:0}#deep .deep-bar>.deep-look{margin-right:-9px}}
+/* The paragraphs of a long transcript are blocks, so their tone can follow the width
+   without a container query. Otherwise every drag would restyle each of them. */
+#deep .lib-body:has(>.paper-part){container-type:normal}
+/* Who is speaking: lighter and darker bands of the page itself instead of other colours.
+   The hue that every speaker has in the library decides: the first one is lighter, the
+   second darker, and further ones differ in strength. They run from edge to edge. */
+#deep :is(.speaker-turn,.speaker-more)::before{
+  left:-100vw;width:300vw;
+  background:linear-gradient(to bottom,var(--above,transparent 0%),var(--tone) 4px,var(--tone) calc(100% - 4px),var(--below,transparent 100%));
+  --up:.26;--down:.05;
+  --a:clamp(0,(var(--voice-hue) - 200)*1000,1);
+  --b:clamp(0,(var(--above-hue) - 200)*1000,1);
+  --c:clamp(0,(var(--below-hue) - 200)*1000,1);
+  --tone:hsl(0 0% calc(var(--a)*100%)/calc(var(--a)*var(--up)*(1 + (var(--voice-hue) - 262)*.008) + (1 - var(--a))*var(--down)*(1 + (165 - var(--voice-hue))*.009)));
+  --above:hsl(0 0% calc(var(--b)*100%)/calc(var(--b)*var(--up)*(1 + (var(--above-hue) - 262)*.008) + (1 - var(--b))*var(--down)*(1 + (165 - var(--above-hue))*.009))) -4px;
+  --below:hsl(0 0% calc(var(--c)*100%)/calc(var(--c)*var(--up)*(1 + (var(--below-hue) - 262)*.008) + (1 - var(--c))*var(--down)*(1 + (165 - var(--below-hue))*.009))) calc(100% + 4px)
+}
+#deep .dim :is(.speaker-turn,.speaker-more)::before{--up:.075;--down:.17}
+
+/* With a picture behind the desk, the panes are tinted glass over it. cards.js decides how
+   clear each of them can be; a glow in the colour of the page keeps the text calm. */
+:root[data-wallpaper] #deep{background:transparent}
+:root[data-wallpaper] .deep-bar{background:rgba(255,255,255,.28);--muted:var(--ink)}
+:root[data-wallpaper] .deep-cols:not(.plain) .deep-split:not(:hover,:focus-visible,.on){background:rgb(255 255 255/42%)}
+:root[data-wallpaper] #deep .lib-body{text-shadow:0 0 5px var(--solid)}
+/* The glow of a hidden character would still give its place away. */
+:root[data-wallpaper] #deep .clawing .lib-body{text-shadow:none}
+
+/* The season, drawn over a pane that is left alone. Some pictures lie behind the text.
+   The cat has a canvas of its own over all panes. */
+.deep-sky,.deep-sky-out{position:absolute;inset:37px 0 0;width:100%;height:calc(100% - 37px);pointer-events:none;z-index:3}
+.deep-sky.deep-under,.deep-sky-out.deep-under{z-index:-1}
+.shut .deep-sky,.shut .deep-sky-out{display:none}
+.deep-cat,.deep-cat-out{position:absolute;z-index:6;pointer-events:none}
+/* 夹字机. A taken character stays in its document and is only painted transparent. */
+.deep-claw-box{position:absolute;z-index:7;overflow:hidden;pointer-events:none}
+.deep-claw-box canvas{position:absolute;left:0;top:0;height:100%}
+.deep-claw-box canvas:first-child{width:100%}
+.deep-claw-box canvas+canvas{width:104px}
+.deep-claw{position:absolute;left:0;top:0;width:56px;height:52px;border-radius:14px;cursor:pointer;pointer-events:auto;user-select:none;-webkit-user-select:none}
+::highlight(claw-taken){color:transparent;-webkit-text-fill-color:transparent;-webkit-text-stroke-color:transparent;text-shadow:none}
+.deep-bar>.deep-look{width:34px;padding:0;margin-right:-6px}
+.deep-label{display:flex;align-items:baseline;margin:2px 0 7px;font-size:13px;font-weight:600}
+.deep-label small{margin:0 9px;font-weight:400}
+/* What holds for a whole section, at the end of its heading. */
+.deep-label span{display:flex;gap:5px;margin-left:auto}
+dialog .deep-label .deep-chip{height:26px;padding:0 9px;font-size:12px;font-weight:400}
+.deep-cards{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin-bottom:12px}
+dialog .deep-cards button{flex-direction:column;gap:4px;padding:5px 4px 4px;border:1px solid var(--line);border-radius:8px;font-size:11.5px;white-space:nowrap}
+.deep-cards button:hover{border-color:var(--pine)}
+.deep-cards [aria-pressed=true]{border-color:var(--pine);box-shadow:inset 0 0 0 1px var(--pine);color:var(--pine)}
+.deep-cards.off{opacity:.5}
+.deep-cards span{display:flex;width:100%;height:20px;border-radius:5px;overflow:hidden;box-shadow:inset 0 0 0 1px #0000000f}
+.deep-cards i{flex:1}
+.deep-shade{display:flex;align-items:center;gap:9px;margin-bottom:9px;font-size:12px;color:var(--muted)}
+.deep-shade strong{margin-right:3px;font-size:13px;font-weight:600;color:var(--ink)}
+.deep-shade small{min-width:3.4em;text-align:right;white-space:nowrap}
+dialog .deep-shade input{flex:1;min-width:0;margin:0;padding:0;border:0;background:none;box-shadow:none;accent-color:var(--pine);cursor:pointer}
+/* Beside the pages, so that a change can be seen while it is made. */
+dialog.deep-decor{position:fixed;inset:58px 12px auto auto;margin:0;width:min(452px,calc(100vw - 24px));max-height:calc(100vh - 72px);padding:16px 20px 14px;scrollbar-gutter:auto;box-shadow:0 14px 50px #1c122a33}
+dialog.deep-decor::backdrop{background:transparent}
+dialog.deep-decor .heading{margin-bottom:8px}
+dialog.deep-decor .error:empty{display:none}
+.deep-chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
+dialog.deep-decor .deep-chips .deep-chip{height:28px}
+.deep-decor .deep-chip{max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.deep-chips:last-of-type{margin-bottom:4px}
+.deep-single{margin-top:12px}
+
+/* Four rows of scenes. Make room for the five-character labels. */
+dialog.deep-decor{overscroll-behavior:contain;padding-inline:15px}
+dialog.deep-decor .fx-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;margin-bottom:6px}
+dialog.deep-decor .fx-grid .deep-chip{padding:0 1px;font-size:12px;min-width:0}
+#fx-note{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:26px}
+#fx-note[hidden],#fx-sound[hidden]{display:none}
+#fx-hint{font-size:12px;line-height:1.5;color:var(--muted)}
+#fx-sound{flex:none;white-space:nowrap;font-size:12px;color:var(--pine);font-weight:560;min-height:25px;padding:0 9px;border-radius:7px;background:var(--mint)}
+#fx-sound:hover,#fx-sound[aria-pressed=true]{background:var(--pine);color:white}
+.deep-decor .deep-single{margin-top:5px}
+.deep-decor .deep-single .deep-chips{margin-bottom:6px}
+@media(max-height:820px){
+  dialog.deep-decor{padding-top:12px;padding-bottom:10px}
+  dialog.deep-decor .deep-cards{gap:4px;margin-bottom:6px}
+  dialog.deep-decor .deep-cards button{padding:4px 2px;gap:3px}
+  .deep-decor .deep-cards span{height:13px}
+  .deep-decor .deep-shade{margin-bottom:5px}
+  .deep-decor .deep-label{margin-bottom:5px}
+}
+@media(max-height:680px){
+  dialog.deep-decor{inset:49px 9px auto auto;max-height:calc(100vh - 55px)}
+  dialog.deep-decor .heading{position:sticky;top:-12px;z-index:3;background:var(--paper);padding:6px 0;margin-bottom:3px}
+  .deep-decor .deep-label{flex-wrap:wrap}
+  dialog.deep-decor .deep-cards button{padding-block:2px;gap:1px}
+  .deep-decor .deep-cards span{height:7px}
+  dialog.deep-decor .fx-grid{gap:4px}
+  dialog.deep-decor .fx-grid .deep-chip{height:26px}
+}
+@media(max-width:452px){
+  dialog.deep-decor{padding-inline:12px}
+  dialog.deep-decor .fx-grid,.deep-decor .deep-cards{grid-template-columns:repeat(auto-fit,minmax(68px,1fr))}
+  .deep-decor .deep-label{flex-wrap:wrap}
+}
+::highlight(ants-carry){color:transparent;-webkit-text-fill-color:transparent;-webkit-text-stroke-color:transparent;text-shadow:none}

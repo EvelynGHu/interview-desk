@@ -119,6 +119,25 @@
       display();
     }
     const head=()=>'<div class="row rec-head">'+btn('history','本机记录','rec-link','back')+'<div class="fill"></div><small>'+esc(when(item)+(manual()?'':' · '+engines[item.engine]))+'</small>'+btn('forget','移除','rec-link')+'</div><h3 class="rec-title">'+esc(item.title)+'</h3>';
+    // source is the reporter’s submitted correction after successful processing.
+    // draft is the same type of correction retained after an interrupted attempt.
+    // The assistant's notes must never be treated as the interviewer's questions.
+    function learningKind(){
+      if(!item||item.job!==current||!window.deskFollow?.open||typeof item[view]!=='string'||!item[view].trim())return '';
+      return view==='transcript'?'转写稿':view==='draft'||view==='source'?'校对稿':'';
+    }
+    async function learn(){
+      const kind=learningKind();
+      if(!kind||!active()||!within('#rec-result')||modal.dataset.change==='1')return;
+      const recordingId=item.job,tab=view;
+      // Leave the read-only recording dialog in place until the notebook opens.
+      // A late reply must not reopen a closed dialog or replace a different one.
+      await window.deskFollow.open({
+        project:context.project,personId:context.id,recordingId,kind,
+        transcript:item[tab],startLearning:true,
+        isActive:()=>active()&&current===recordingId&&view===tab&&modal.dataset.change!=='1'
+      });
+    }
     function display(){
       const error=item.error||(pending(item)?(item.state==='upload'?'上次上传中断。请先在讯飞核对订单，避免重复付费。':'上次任务中断。'):'');
       const banner=error&&!manual()?'<p class="error">'+esc(error)+(item.draft?' 校对文字已保留，可再次整理。':'')+(item.notes?' 下方仍是上次成功的整理稿。':'')+'</p>':'';
@@ -139,7 +158,9 @@
         '<div class="fill"></div>'+btn('copy','复制','rec-link','copy')+'</div>'+
         '<textarea id="rec-result" readonly aria-label="'+tabs[view]+'"></textarea>'+
         note(manual()?'可校对后另存一份，原记录会保留。':view==='notes'?(models[item.author]||'助手')+' 整理。候选原话匹配'+(item.source?'校对后提交的文字':'原始转写稿')+'，引用前请回听。':view==='source'?'上次整理时实际提交给模型的文字。':'请核对时间、说话人和专有名词。可先校对或删去敏感内容再交给模型。')+
-        '<div class="row rec-foot">'+(manual()?btn('edit-copy','校对并另存','lite','edit',!!index.active):btn('review',item.notes?'重新整理':'校对并整理','lite','spark',!!index.active))+'<div class="fill"></div>'+btn('append','追加到我的采访','main','plus')+'</div>');
+        '<div class="row rec-foot">'+(manual()?btn('edit-copy','校对并另存','lite','edit',!!index.active):btn('review',item.notes?'重新整理':'校对并整理','lite','spark',!!index.active))+
+        (learningKind()?btn('learn','从这段学问法','lite'):'')+
+        '<div class="fill"></div>'+btn('append','追加到我的采访','main','plus')+'</div>');
       within('#rec-result').value=item[view];
     }
     function review(choice){
@@ -262,6 +283,7 @@
       }
       if(['notes','source','transcript','draft'].includes(a)){view=a;display()}
       if(a==='copy'){await request({op:'copy',text:item[view]});el.textContent='已复制'}
+      if(a==='learn')await learn();
       if(a==='append')await append();
       if(a==='review')review();
       if(a==='review-gpt')review('codex');

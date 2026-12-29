@@ -16,6 +16,7 @@
   const stopClock=()=>{clearTimeout(alarm);alarm=null;armed=''};
   function forget(project){
     reports.delete(project);
+    window.deskFind?.forget(project);
     if(armed===project)stopClock();
     if(scan?.project===project)scan=null;
   }
@@ -145,13 +146,15 @@
       clearTimeout(expiry);
       root.innerHTML='<div>'+row('find','手动找人',find,find?'':'小红书','用 Chrome 查询公开主页，手动选择并保存。')+
         (find?b('assist-start','搜索','search','find-once','搜索小红书公开主页'):'')+'</div>';
+      window.deskFind?.mount(current);
       return;
     }
-    root.innerHTML='<div>'+row('find','帮我找人',find,find?'':'按需检索','开启后可以预览并确认一批公开网页检索。不会定时搜索或自动发信。')+
+    root.innerHTML='<div>'+row('find','帮我找人',find,find?'':'按需检索','搜索小红书公开页，结果留在本机待审。不会自动加入名单或发信。')+
       (find?b('assist-start','找一批','right','find-once','预览找人要求'):'')+'</div>'+
       '<div>'+row('watch','盯回复',on,on?'每小时':scheduled?'已暂停':'',
         scheduled?watchTitle:'在本机打开当前选题时，每小时检查一次小红书原会话。')+
         b('assist-inbox',flag?'待核对':'查一次','right','find-once','检查小红书会话或分析回复')+'</div>';
+    window.deskFind?.mount(current);
     clearTimeout(expiry);
     if(scheduled && until){
       const left=Date.parse(until)+3600000-Date.now();
@@ -178,6 +181,7 @@
   async function act(action){
     if(action==='assist-retry'){await refresh();return}
     if(!valid())throw Error('请先刷新助手设置。');
+    if(action==='assist-results')return deskRouting.open(true);
     if(action==='assist-start'){
       if(window.conversationRunning?.()||pendingAI)throw Error('请先等当前 AI 任务完成。');
       if(await refresh()&&finding())await deskRouting.open();
@@ -206,7 +210,7 @@
     const button=$('[data-do='+action+']');
     button?.focus({preventScroll:true});
     if(isManual()&&key==='find'){notify(next?'点击「搜索」输入关键词，查看小红书公开结果。':'已关闭手动找人。');return}
-    notify(key==='find'?(next?'点击「找一批」可预览要求，确认后才检索公开网页。':'已关闭本选题的候选人检索。'):
+    notify(key==='find'?(next?'点「找一批」预览搜索词，结果会留在左侧。':'已关闭本选题的候选人检索。'):
       current.watch?watchTitle:'已暂停本选题的后续检查。已发邀约和原进度都保留。',4800);
   }
   async function ensureFind(){

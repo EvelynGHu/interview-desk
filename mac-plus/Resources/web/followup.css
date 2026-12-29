@@ -1,0 +1,57 @@
+.tabs .gap-launch{font-size:13px;font-weight:570;color:var(--pine);order:3;margin-left:auto;}
+.tabs .gap-launch:hover{border-bottom-color:var(--pine)}
+dialog.gp-dialog{width:min(780px,91vw);padding:0 26px 18px;overflow-wrap:anywhere}
+.gp-dialog form>.heading{margin:0;padding:20px 0 12px}
+#follow .gp-nav{display:flex;flex-wrap:wrap;gap:5px;align-items:center;position:sticky;top:0;background:var(--paper);z-index:2;padding:6px 0 12px;border-bottom:1px solid var(--line);margin-bottom:13px}
+#follow .gp-nav small{margin-left:auto;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;max-width:38%}
+#follow .gp-nav button{color:var(--muted);font-size:14px;min-height:32px;padding:0 13px}
+#follow .gp-nav [aria-pressed=true]{background:var(--mint);color:var(--pine);font-weight:620}
+#follow h3{margin:18px 0 4px}
+#follow .hint{color:var(--muted);line-height:1.7;font-size:13px}
+#follow .gp-actions{display:flex;gap:10px;align-items:center;justify-content:flex-end;flex-wrap:wrap;margin-top:10px}
+#follow .gp-actions .hint,#gp-count{margin-right:auto}
+#follow .gp-actions:empty{display:none}
+#follow .gp-pair{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+#follow textarea{display:block;resize:vertical;font-size:14px}
+#follow .check{margin:9px 0;line-height:1.6;font-weight:490}
+#follow .check input{flex:none}
+#follow summary{color:var(--pine);font-weight:590;line-height:1.7}
+#gp-inputs{border-radius:9px;background:var(--side);padding:10px 14px;margin:0 0 14px}
+#gp-inputs summary{color:var(--ink)}
+#gp-inputs[open] summary{color:var(--pine)}
+#follow .gp-group{margin-top:15px;color:var(--ink)}
+#follow .gp-group summary{font-size:14px;background:var(--mint);padding:7px 12px;border-radius:7px}
+#follow .gp-row{font-size:14px;line-height:1.7;padding:11px 10px;border-bottom:1px solid var(--line)}
+#follow .gp-row strong{font-weight:530;min-width:0}
+#follow .gp-row .row{gap:12px;align-items:baseline}
+#follow .gp-row small{flex:none}
+#follow .gp-row p,#gp-used{white-space:pre-line;color:var(--muted);font-size:13px;line-height:1.8;margin-top:4px}
+#follow .gp-link{margin-left:auto;color:var(--pine);flex:none;font-size:12px}
+#follow .gp-tags{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0}
+#follow .gp-tags .check{cursor:pointer;background:var(--side);border-radius:8px;margin:0;padding:7px 10px}
+#follow .gp-tags .check:has(:checked){color:var(--pine);background:var(--mint)}
+#follow .gp-controls{padding-top:7px;border-top:1px solid var(--line);margin-top:15px}
+#follow .gp-danger{color:var(--accent);font-size:13px}
+#follow .gp-danger:hover{text-decoration:underline}
+#gp-output{white-space:pre-wrap;line-height:1.85;user-select:text}
+#gp-output:not(:empty){padding:15px 17px;margin-top:12px;border-radius:9px;background:var(--side)}
+#gp-notice{color:var(--pine);padding-top:10px;text-align:right}
+#follow .gp-lens{max-height:145px;overflow:auto}
+@media(max-width:1000px){.tabs .gap-launch{font-size:12px}.tabs{gap:12px}}
+#follow .gp-profile{background:var(--mint);padding:10px 14px;border-radius:9px;margin-bottom:14px}
+#follow .gp-profile summary small{margin-left:1em;font-weight:450;white-space:normal}
+#gp-audio{margin:0 0 12px;background:var(--side);padding:11px 14px;border-radius:9px}
+#gp-audio .gp-audio-head{display:flex;align-items:center;gap:5px 18px;justify-content:space-between;flex-wrap:wrap}
+#gp-audio .gp-audio-head h3{margin:0}
+#gp-audio .gp-audio-head label{display:flex;gap:9px;align-items:center;font-size:13px;margin:0;flex-wrap:wrap}
+#gp-voice{max-width:230px;min-height:31px;height:31px;padding-block:2px;font-size:13px}
+#gp-audio .hint{margin:6px 0}
+#gp-turns .gp-turn-list{max-height:clamp(180px,33vh,390px);overflow:auto;overscroll-behavior:contain;margin:5px 0}
+#gp-turns .check{align-items:flex-start;gap:10px;cursor:pointer;border-bottom:1px solid var(--line);padding:9px 5px;margin:0;font-size:14px}
+#gp-turns .check small,#gp-turns .gp-context{display:block;font-size:12px;color:var(--muted);font-weight:400}
+#gp-turns .check input{margin-top:3px}
+#follow #gp-plans{padding:8px 0 12px;border-bottom:1px solid var(--line)}
+#gp-used{margin:8px 0}
+#gp-course details{margin:6px 0}
+#gp-course .gp-example{margin:7px 0}
+@media(max-width:690px){#follow .gp-pair{grid-template-columns:1fr;gap:0}#follow .gp-profile summary small{display:block;margin-left:0}}

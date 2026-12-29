@@ -317,7 +317,7 @@
   // Refresh the local log only. The scheduled check is separate from this view.
   let refreshing=false;
   const idle=()=>!!data?.project&&!document.hidden&&!busy&&!inFlight&&!pendingAI&&!editingBio&&
-    !menuAnchor&&!modal.open&&!$('#library')&&!$('#appearance')?.open&&!$('#format-editor')&&
+    !menuAnchor&&!modal.open&&!$('#library')&&!$('#deep')&&!$('#appearance')?.open&&!$('#format-editor')&&
     !isDirty()&&!window.conversationRunning?.()&&!window.conversationDirty?.()&&!window.deskSticky?.dirty()&&
     !window.deskFormat?.dirty()&&tab!=='chat'&&!document.activeElement?.matches('textarea,input,select,[contenteditable]')&&
     !window.getSelection()?.toString();
