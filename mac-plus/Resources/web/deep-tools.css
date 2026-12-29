@@ -12,9 +12,12 @@
 #dt-find [data-dt=prev] svg{transform:rotate(180deg)}
 #dt-find .dt-result{min-width:0;width:22vw;font-size:13px;color:var(--pine);font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-left:7px}
 #dt-find .icon,#dt-sound .icon{color:var(--pine);width:30px;height:30px}
-#deep .lib-body::highlight(deep-match),#deep .lib-body *::highlight(deep-match){background-color:#ffce61;color:#2b1c05;text-decoration:underline;text-shadow:none}
+/* A search is temporary. Leave text colour, underline and other authored styles alone. */
+#deep .lib-body::highlight(deep-match),#deep .lib-body *::highlight(deep-match){background-color:#4799f658}
+#deep .dim .lib-body::highlight(deep-match),#deep .dim .lib-body *::highlight(deep-match){background-color:#75bdff5c}
 .dt-fallback{position:absolute;inset:0;pointer-events:none;z-index:5}
-.dt-fallback i{position:absolute;background:#ffba1655;border-bottom:2px solid #c77212}
+.dt-fallback i{position:absolute;background:#4799f658}
+.dt-fallback.is-dim i{background:#75bdff5c}
 #dt-sound{position:absolute;right:14px;top:52px;z-index:33;display:grid;gap:11px;background:var(--paper);padding:12px 16px 14px;width:292px;border:1px solid var(--line);border-radius:13px;box-shadow:0 12px 30px #1e303225}
 #dt-sound .dt-scene{display:grid;grid-template-columns:1fr 1fr;gap:6px}
 #dt-sound .dt-scene button{border:1px solid var(--line);font-weight:500}
@@ -26,7 +29,7 @@
 #dt-find:not([hidden])+#dt-sound{top:96px}
 #deep #lib-tools{overflow-x:auto;scrollbar-width:none;container:dt-head / inline-size}
 #deep #lib-tools::-webkit-scrollbar{display:none}
-@media(max-width:1230px){
+@media(max-width:1320px){
   #deep .deep-back{max-width:15vw}
   #deep .deep-bar{column-gap:6px;padding-inline:8px}
   #deep .deep-bar>.deep-look{margin-right:-4px}
@@ -48,13 +51,13 @@
   #deep #lib-tools [data-fmt-color]{min-width:21px}
   #deep #lib-tools #paper-level{width:68px}
 }
-@container dt-head (max-width:750px){
+@container dt-head (max-width:810px){
   #deep #lib-tools button{min-width:27px}
   #deep #lib-tools [data-fmt-color]{min-width:22px}
   #deep #lib-tools .lib-sep{margin-inline:2px}
   #deep #lib-tools [data-fmt=highlight]{padding-inline:4px}
 }
-@container dt-head (max-width:665px){
+@container dt-head (max-width:690px){
   #deep #lib-save{min-width:0}
   #deep #lib-save[data-state=saved]{font-size:0}
   #deep #lib-save[data-state=saved]::before{font-size:12px;margin:0}

@@ -2,7 +2,7 @@
 // runs, comments and undo history. Rich text never enters the plain text field.
 (() => {
   'use strict';
-  const {normalize,pieces,editRuns,styleRuns}=window.deskFormat;
+  const {normalize,editRuns,styleRuns}=window.deskFormat;
   const bits={bold:1,italic:2,highlight:4,underline:64};
   const headings=['paragraph','h1','h2','h3'];
   const headingMask=384;
@@ -68,10 +68,10 @@
     return [start,start+r.toString().length];
   }
   function segmented(page){return page.firstElementChild?.classList.contains('paper-part')}
-  function textRange(s,a,b){
+  function textCursor(s){
     const walk=document.createTreeWalker(s.page,NodeFilter.SHOW_TEXT);
     let text=walk.nextNode(),start=0;
-    function point(i){
+    return function point(i){
       while(text&&start+text.length<i){start+=text.length;text=walk.nextNode()}
       // A caret after a terminal newline belongs to the start of the next
       // block. Do not leave it after the invisible separator of the previous one.
@@ -80,10 +80,26 @@
         start+=text.length;text=walk.nextNode();
       }
       return text?[text,i-start]:[s.page,0];
-    }
+    };
+  }
+  function textRange(s,a,b){
+    const point=textCursor(s);
     const range=document.createRange();
     range.setStart(...point(a));range.setEnd(...point(b));
     return range;
+  }
+  // Resolve all decorations in one forward pass. Offsets can overlap or
+  // repeat when several interviews belong to a single question.
+  function textRanges(s,ranges){
+    if(ranges.length===1)return [textRange(s,ranges[0].start,ranges[0].end)];
+    const points=new Map(),point=textCursor(s);
+    for(const {start,end} of ranges){points.set(start,null);points.set(end,null)}
+    for(const i of [...points.keys()].sort((a,b)=>a-b))points.set(i,point(i));
+    return ranges.map(({start,end})=>{
+      const r=document.createRange();
+      r.setStart(...points.get(start));r.setEnd(...points.get(end));
+      return r;
+    });
   }
   function setRange(s){
     const range=textRange(s,...s.sel);
@@ -126,11 +142,35 @@
     if(s.undo.length>=Math.min(80,Math.max(8,Math.floor(4000000/Math.max(1,s.body.length)))))s.undo.shift();
     s.undo.push(snapshot(s));s.redo.length=0;
   }
+  // Runs are normalized and ordered. Long selections and frequent caret
+  // updates should not allocate pieces for every styled paragraph.
+  function firstRun(runs,pos){
+    let lo=0,hi=runs.length;
+    while(lo<hi){
+      const mid=(lo+hi)>>>1;
+      if(runs[mid][1]<=pos)lo=mid+1;else hi=mid;
+    }
+    return lo;
+  }
   function caretStyle(s){
     const pos=s.sel[0];
     if(s.typing!=null)return s.typing;
-    const atStart=pos===0||s.body[pos-1]==='\n';
-    return s.runs.find(([a,b])=>atStart?a<=pos&&pos<b:a<pos&&pos<=b)?.[2]??0;
+    const char=pos===0||s.body[pos-1]==='\n'?pos:pos-1;
+    const run=s.runs[firstRun(s.runs,char)];
+    return run&&run[0]<=char?run[2]:0;
+  }
+  function selectionMasks(s){
+    const [start,end]=s.sel;
+    if(start===end)return [caretStyle(s)];
+    const masks=new Set();
+    let at=start;
+    for(let i=firstRun(s.runs,start);i<s.runs.length&&s.runs[i][0]<end;i++){
+      const [a,b,mask]=s.runs[i];
+      if(at<a)masks.add(0);
+      masks.add(mask);at=b;
+    }
+    if(at<end)masks.add(0);
+    return [...masks];
   }
   function paragraphRange(s){
     const [a,b]=s.sel;
@@ -140,16 +180,15 @@
   }
   // Comments follow surviving text. Never attach a deleted sentence's note
   // to its neighbour, and never mutate a saved or undoable snapshot.
-  // Find and replace swaps words inside a sentence, so there the note keeps
-  // covering the new words, even at its very edge.
-  function moveNotes(comments,a,b,length,swapped=false){
+  // Replacing a word entirely inside a comment (including either edge)
+  // keeps the replacement in the comment, whether typed or batch-replaced.
+  function moveNotes(comments,a,b,length){
     if(!comments.length)return comments;
     const shift=length-(b-a),result=[];
     for(const [from,to,note] of comments){
       if(to<=a)result.push([from,to,note]);
       else if(from>=b)result.push([from+shift,to+shift,note]);
-      else if(from===a&&to===b&&length)result.push([a,a+length,note]);
-      else if(swapped&&length&&from<=a&&to>=b)result.push([from,to+shift,note]);
+      else if(length&&from<=a&&to>=b)result.push([from,to+shift,note]);
       else if(from<a||to>b)result.push([from<a?from:a+length,to>b?to+shift:a,note]);
     }
     return result;
@@ -169,10 +208,10 @@
     }
     return next;
   }
-  function replace(s,a,b,value,swapped=false){
+  function replace(s,a,b,value){
     let runs=editRuns(s.runs,a,b,value.length);
     s.refs=moveRefs(s.refs,a,b,value);
-    s.comments=moveNotes(s.comments,a,b,value.length,swapped);
+    s.comments=moveNotes(s.comments,a,b,value.length);
     let typing=s.typing??(a===b&&!value.includes('\n')?s.runs.find(r=>r[1]===a)?.[2]:null);
     if(typing==null&&value&&!value.includes('\n')){
       const heading=s.runs.find(([start,end,mask])=>start<=a&&a<end&&(mask&headingMask));
@@ -416,20 +455,24 @@
     const dirty=()=>!!(pending.size||job||noteTarget);
     function controls(){
       const s=active;
-      let masks=[];
-      if(s){
-        const [start,end]=s.sel;
-        masks=start===end?[caretStyle(s)]:[...pieces(s.body.length,s.runs)].filter(([a,b])=>a<end&&b>start).map(r=>r[2]);
-      }
-      level.disabled=!s||s.composing;
-      level.value=headings[(masks[0]>>7)&3];
+      const masks=s?selectionMasks(s):[],style=headings[(masks[0]>>7)&3];
+      const disabled=!s||s.composing;
+      if(level.disabled!==disabled)level.disabled=disabled;
+      if(level.value!==style)level.value=style;
       for(const button of buttons){
         const {fmt,fmtColor}=button.dataset;
-        if(fmt==='tidy'){button.hidden=!showTidy||!s||!untidy(s);continue}
-        button.disabled=!s||s.composing||(fmt==='undo'&&!s.undo.length)||(fmt==='redo'&&!s.redo.length);
+        if(fmt==='tidy'){
+          const hidden=!showTidy||!s||!untidy(s);
+          if(button.hidden!==hidden)button.hidden=hidden;
+          continue;
+        }
+        const off=disabled||(fmt==='undo'&&!s.undo.length)||(fmt==='redo'&&!s.redo.length);
+        if(button.disabled!==off)button.disabled=off;
         if(fmt in bits||fmtColor!==undefined){
-          const count=masks.filter(m=>fmtColor!==undefined?((m>>3)&7)===Number(fmtColor):m&bits[fmt]).length;
-          button.setAttribute('aria-pressed',!count?'false':count===masks.length?'true':'mixed');
+          let count=0;
+          for(const mask of masks)if(fmtColor!==undefined?((mask>>3)&7)===Number(fmtColor):mask&bits[fmt])count++;
+          const pressed=!count?'false':count===masks.length?'true':'mixed';
+          if(button.getAttribute('aria-pressed')!==pressed)button.setAttribute('aria-pressed',pressed);
         }
       }
     }
@@ -557,8 +600,8 @@
     // Interviews also lose the blank lines between question and answer.
     const manner=s=>({transcript:s.row.tab==='interview'});
     function untidy(s){
-      if(s.checked!==s.body){
-        s.checked=s.body;
+      if(s.checked!==s.body||s.checkedRuns!==s.runs){
+        s.checked=s.body;s.checkedRuns=s.runs;
         s.untidy=window.deskTidy.needed(s.body,{...manner(s),runs:s.runs});
       }
       return s.untidy;
@@ -780,10 +823,13 @@
       checkpoint(s);
       const mark=s.undo.at(-1);
       for(const [a,b] of [...ranges].reverse()){
+        // An exact hit in a case-insensitive batch may already be correct.
+        // Reapplying it would flatten mixed styles and swallow inner notes.
+        if(s.body.slice(a,b)===value)continue;
         // Only replacements inherit the first replaced character's style.
         // Excerpts inserted between paragraphs always start as plain text.
         s.typing=a===b?0:(s.runs.find(r=>r[0]<=a&&a<r[1])?.[2]??0);
-        replace(s,a,b,value,true);
+        replace(s,a,b,value);
       }
       s.typing=null;
       s.sel=[ranges[0][0]+value.length,ranges[0][0]+value.length];
@@ -857,6 +903,12 @@
     listen(document,'pointercancel',released);
     listen(root,'focusout',e=>{
       if(!tools.contains(e.relatedTarget))queueMicrotask(syncToolbar);
+    });
+    // Deep keeps the toolbar visible while its search field takes focus.
+    // Don't show or apply the previous selection's formatting to a search.
+    if(fixedTools)listen(root,'focusin',e=>{
+      if(!active||tools.contains(e.target)||active.page.contains(e.target))return;
+      active=undefined;controls();
     });
     onPage('focusin',s=>{active=s;remember(s);controls();syncToolbar()});
     let notePress;
@@ -967,6 +1019,7 @@
         refs:()=>states.get(field)?.refs,
         selection:()=>position(field),
         range:(a,b)=>textRange(state(field),a,b),
+        ranges:items=>items.length?textRanges(state(field),items):[],
         insertExcerpt(value,expected,at){
           const s=state(field);
           if(events.signal.aborted||!field.isConnected||row.tab!=='story'||s.composing||dirty()||s.body!==expected)

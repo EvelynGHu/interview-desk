@@ -7,7 +7,8 @@
 #ev-tray button:hover{background:var(--mint)}
 #ev-tray [data-ev-pick=story]{color:#fff;background:var(--pine)}
 #ev-tray [data-ev-pick=story]:hover{filter:brightness(1.1)}
-:is(#lib-pages,#deep) ::highlight(ev-source){text-decoration:underline dotted;text-underline-offset:4px}
+:is(#lib-pages,#deep) .lib-body::highlight(ev-source),:is(#lib-pages,#deep) .lib-body *::highlight(ev-source){background-color:#ffbe433d}
+:is(#lib-pages,#deep) .lib-body.ev-over{cursor:pointer}
 .ev-story{white-space:nowrap;font-size:12px;height:26px;padding:0 7px;flex:none;color:var(--pine);background:var(--mint);border-radius:7px;font-variant-numeric:tabular-nums}
 dialog.ev-modal .ev-row{display:flex;align-items:center;gap:10px;justify-content:space-between;overflow-wrap:anywhere}
 dialog.ev-modal .ev-row small,dialog.ev-modal .ev-row button{flex:none}
@@ -91,4 +92,4 @@ dialog.ev-board{width:min(890px,94vw);padding:18px 21px 14px}
 .ev-excerpt [data-ev-original]:hover:not(:disabled){color:var(--ev-green);text-decoration:underline;text-underline-offset:3px}
 #deep .ev-clean .lib-body::highlight(ev-linked),#deep .ev-clean .lib-body *::highlight(ev-linked),
 #deep .ev-clean .lib-body::highlight(ev-source),#deep .ev-clean .lib-body *::highlight(ev-source),
-#deep .ev-clean .lib-body::highlight(lib-locator),#deep .ev-clean .lib-body *::highlight(lib-locator){background-color:transparent;text-decoration:none}
+#deep .ev-clean .lib-body::highlight(lib-locator),#deep .ev-clean .lib-body *::highlight(lib-locator){background-color:transparent}

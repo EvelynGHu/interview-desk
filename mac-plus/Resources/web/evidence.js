@@ -212,21 +212,20 @@
     if(modal.open)dismiss(true);
     pages.get(page).insertExcerpt(insert,live,at);
     await saveEdit();assertProject(p);refreshMarks();
-    notify((dest?'已摘入稿子。':'已摘到稿子末尾。')+'按住 ⌘ 点摘录可回到原文。');
+    notify((dest?'已摘入稿子。':'已摘到稿子末尾。')+'单击标注可回到原文。');
   }
 
   // Decorations belong to the presentation, never to the editable text.
   function refreshStory(){
-    const page=Array.from(document.querySelectorAll('.lib-body')).find(el=>pages.get(el)?.row.tab==='story');
-    if(!page||!cache||project!==data.project)return;
-    const entry=pages.get(page),body=page.textContent,ranges=[];
+    const page=Array.from(document.querySelectorAll('#deep .lib-body,#lib-pages .lib-body')).find(el=>pages.get(el)?.row.tab==='story');
+    if(!page||!cache||project!==data.project){mark('ev-source',[]);return}
+    const entry=pages.get(page),body=page.textContent;
     entry.excerpts=[];
     for(const c of cache.clips){
       const at=c.target&&(entry.refs()?.get(targetKey(c))??inStory(c,body));if(!at)continue;
-      const dom=entry.range(at.start,at.end);
-      if(!dom.collapsed)ranges.push(dom);
-      entry.excerpts.push({id:c.id,clip:true,there:c,dom});
+      entry.excerpts.push({id:c.id,clip:true,there:c,range:at});
     }
+    const ranges=resolveRanges(entry,entry.excerpts);
     if(entry.button){
       const title=ranges.length?'出处 '+ranges.length:'出处';
       if(entry.button.textContent!==title)entry.button.textContent=title;
@@ -240,6 +239,7 @@
   }
   function changed(page){
     if(!page.isConnected)return;
+    cancelVisit();
     if(picking)cancelPick();
     if(panel)closePanel();
     if(!cache||project!==data.project)return;
@@ -269,7 +269,7 @@
     if(head||row.tab!=='story')return;
     const button=entry.button=document.createElement('button');
     button.type='button';button.className='ev-story';button.dataset.evOpen='story';button.textContent='出处';
-    button.title='稿子里的摘录和出处，按住 ⌘ 点摘录也能跳回原文';
+    button.title='稿子里的摘录和出处，单击标注可回到原文';
     page.closest('article').querySelector('.lib-meta')?.append(button);
   }
 
@@ -292,6 +292,54 @@
   // Only a new click inside an existing selection opens the menu. A drag
   // also ends in a click, so hit-test before the browser moves the caret.
   const plainClick=e=>e.button===0&&e.detail===1&&!e.shiftKey&&!e.altKey&&!e.metaKey&&!e.ctrlKey;
+  // A browser caret resolves to the nearest insertion point even over blank
+  // space. Verify the character under the pointer on both sides of that point.
+  // Only look at the live ranges we actually painted, never the user's styles.
+  function hitsAt(page,e){
+    const entry=pages.get(page);
+    if(!entry||!entry.links?.length&&!entry.excerpts?.length||page.closest('.ev-clean,.shut'))return [];
+    const {clientX:x,clientY:y}=e,caret=document.caretRangeFromPoint?.(x,y);
+    const node=caret?.startContainer;
+    if(node?.nodeType!==Node.TEXT_NODE||!page.contains(node))return [];
+    const hits=[],offset=caret.startOffset,unit=document.createRange();
+    for(const a of [offset,offset-1]){
+      if(a<0||a>=node.length)continue;
+      unit.setStart(node,a);unit.setEnd(node,a+1);
+      if(!Array.from(unit.getClientRects()).some(r=>r.left<=x&&x<r.right&&r.top<=y&&y<r.bottom))continue;
+      for(const list of [entry.links,entry.excerpts])for(const hit of list||[]){
+        if(!hit.dom.collapsed&&hit.dom.isPointInRange(node,a)&&hit.dom.isPointInRange(node,a+1))hits.push(hit);
+      }
+      break;
+    }
+    return hits;
+  }
+  let tap,visitTimer,hoverPage,cursorFrame;
+  function cursor(page){
+    if(hoverPage===page)return;
+    hoverPage?.classList.remove('ev-over');
+    hoverPage=page;page?.classList.add('ev-over');
+  }
+  function cancelVisit(){
+    clearTimeout(visitTimer);tap=null;
+    cancelAnimationFrame(cursorFrame);cursor(null);
+  }
+  document.addEventListener('pointerdown',e=>{
+    cancelVisit();
+    const page=e.target.closest('.lib-body');
+    if(!page||picking||modal.open||e.button!==0||e.shiftKey||e.altKey||e.target.closest('.lib-url')||$('#paper-comment:not([hidden])'))return;
+    tap={page,x:e.clientX,y:e.clientY};
+  },true);
+  document.addEventListener('pointermove',e=>{
+    if(tap&&Math.hypot(e.clientX-tap.x,e.clientY-tap.y)>=4)tap=null;
+    if(e.buttons||picking)return;
+    cancelAnimationFrame(cursorFrame);
+    const page=e.target.closest('.lib-body');
+    if(!page||modal.open||e.target.closest('.lib-url,.fmt-comment')){cursor(null);return}
+    cursorFrame=requestAnimationFrame(()=>cursor(hitsAt(page,e).length?page:null));
+  },true);
+  for(const type of ['pointercancel','keydown','beforeinput','compositionstart','scroll'])
+    document.addEventListener(type,cancelVisit,true);
+  window.addEventListener('blur',cancelVisit);
   document.addEventListener('pointerdown',e=>{if(!tray.contains(e.target))hide()},true);
   document.addEventListener('mousedown',e=>{
     if(picking||!plainClick(e)||!e.target.closest('.lib-body'))return;
@@ -370,29 +418,31 @@
       });
       return;
     }
-    if(!(e.metaKey||e.ctrlKey)||modal.open||e.target.closest('.lib-url'))return;
-    const page=e.target.closest('.lib-body'),entry=page&&pages.get(page);
-    if(!entry||!cache||project!==data.project)return;
-    const at=offsetAt(page,e)??entry.selection()?.[0];
-    if(at==null)return;
-    if(page.closest('#deep')&&relations(cache,page,at).length){
-      e.preventDefault();e.stopPropagation();
-      run(db=>{
-        const hits=relations(db,page,at);
-        if(hits.length===1)jumpLink(hits[0]);
-        else showPanel(page,hits);
-      });
-      return;
-    }
-    if(entry.row.tab!=='story')return;
-    const inside=c=>{const hit=c.target&&(entry.refs()?.get(targetKey(c))??inStory(c,page.textContent));return hit&&at>=hit.start&&at<=hit.end};
-    if(!cache.clips.some(inside))return;
+    const down=tap;tap=null;
+    if(!down||e.defaultPrevented||picking||modal.open||!tray.hidden||!cache||project!==data.project)return;
+    const {page,x,y}=down,shortcut=e.metaKey||e.ctrlKey;
+    if(!page.contains(e.target)||Math.hypot(e.clientX-x,e.clientY-y)>=4||e.button!==0||e.shiftKey||e.altKey)return;
+    if(!shortcut&&(!plainClick(e)||e.target.closest('.fmt-comment')||!getSelection().isCollapsed))return;
+    const hits=hitsAt(page,e);
+    if(!hits.length)return;
     e.preventDefault();e.stopPropagation();
-    run(db=>{
-      const matches=db.clips.filter(inside);
-      if(matches.length===1)jump(matches[0]);
-      else board(db,data.project,'story');
-    });
+    // Let a second press, typing or a drag win over ordinary navigation.
+    // The caret remains at the click for further editing in the source pane.
+    const visit=()=>{
+      if(!page.isConnected||!pages.has(page)||busy||picking||modal.open||project!==data.project||
+        (!shortcut&&!getSelection().isCollapsed))return;
+      const follow=db=>{
+        if(!page.isConnected)return;
+        const list=hits.map(hit=>resolveHit(db,hit)).filter(Boolean);
+        if(!list.length)return;
+        if(list.length===1)jumpLink(list[0]);
+        else if(page.closest('#deep'))showPanel(page,list);
+        else board(db,data.project,'story');
+      };
+      if(isDirty())run(follow);
+      else try{follow(cache)}catch(error){problem(error)}
+    };
+    if(shortcut)visit();else visitTimer=setTimeout(visit,205);
   },true);
 
   // A link joins two existing passages. Both endpoints are anchored to the
@@ -402,7 +452,15 @@
   const inDoc=(end,row)=>end.person===row.id&&end.tab===row.tab;
   const endpoint=({person,tab,name,text,source,time})=>({person,tab,name,text,source,time});
   const docName=c=>topicDocs[c.tab]?.name||actor(c)+' · '+(sources[c.tab]||'约访话术');
-  function relations(db,page,at){
+  function resolveHit(db,hit){
+    if(hit.clip){
+      const there=db.clips.find(c=>c.id===hit.id&&c.target);
+      return there&&{...hit,there};
+    }
+    const link=db.links.find(l=>l.id===hit.id);
+    return link&&{...hit,there:link[hit.side],here:link[hit.side==='a'?'b':'a']};
+  }
+  function relations(db,page){
     const entry=pages.get(page),row=entry.row,list=[];
     if(!db.links.length)return list;
     const body=page.textContent;
@@ -410,7 +468,6 @@
       const [here,there]=inDoc(a,row)?[a,b]:[b,a];
       if(!inDoc(here,row))continue;
       const range=entry.refs()?.get((here===a?'a':'b')+id)??locate(body,here.text,here.source,true);
-      if(at!==undefined&&(!range||at<range.start||at>range.end))continue;
       list.push({id,here,there,side:there===a?'a':'b',range,inline:row.tab==='outline'||row.tab==='story'||
         (here===b&&a.tab!=='outline'&&a.tab!=='story')});
     }
@@ -569,9 +626,16 @@
     return {render,dispose};
   }
   function detach(page){
+    cancelVisit();
+    if(panel?.origin===page)closePanel();
     if(picking&&(page===picking.page||picking.targets.includes(page)))cancelPick();
     const entry=pages.get(page);
     entry?.rows?.dispose();pages.delete(page);
+  }
+  function resolveRanges(entry,items){
+    const ranges=entry.ranges(items.map(item=>item.range));
+    items.forEach((item,i)=>{item.dom=ranges[i]});
+    return ranges.filter(range=>!range.collapsed);
   }
   function refreshLinks(only){
     if(!cache||project!==data.project||!$('#deep'))return;
@@ -580,17 +644,13 @@
       const entry=pages.get(page);
       if(!entry)continue;
       if(only&&only!==page&&entry.marks){marks.push(...entry.marks);continue}
-      const list=relations(cache,page);
+      const list=relations(cache,page).filter(hit=>hit.range);
       const head=page.closest('.deep-pane').querySelector('.deep-head');
       if(!head)continue;
       const items=[];
-      entry.marks=[];
-      for(const hit of list){
-        if(!hit.range)continue;
-        const dom=entry.range(hit.range.start,hit.range.end);
-        if(!dom.collapsed)entry.marks.push(dom);
-        if(hit.inline)items.push({...hit,dom});
-      }
+      entry.marks=resolveRanges(entry,list);
+      entry.links=list;
+      for(const hit of list)if(hit.inline)items.push(hit);
       marks.push(...entry.marks);
       if(entry.row.tab==='story')items.push(...(entry.excerpts||[]));
       if(items.length){
@@ -623,14 +683,16 @@
     const head=page.closest('.deep-pane').querySelector('.deep-head');
     const rect=head.getBoundingClientRect();
     const box=panel=document.createElement('section');
+    box.origin=page;
     box.id='ev-links';box.setAttribute('aria-label','关联段落');
     const preview=end=>esc(linkedText(end).slice(0,120))+(linkedText(end).length>120?'…':'');
     box.innerHTML='<header><b>关联段落</b><span class="fill"></span><button type="button" aria-label="关闭" data-ev-dismiss>×</button></header>'+
-      list.map(({here,there,range},i)=>{
+      list.map(({there,clip},i)=>{
         const found=original(there);
-        return '<article data-pair="'+i+'"><div><small>本栏'+(range?'':' · 原文已改动')+'</small><button type="button" data-ev-unlink>解除关联</button></div>'+
-          '<p>'+preview(here)+'</p><button type="button" data-ev-jump '+(found?'':'disabled')+'><b>'+esc(docName(there))+(found?'　↗':' · 原文已改动')+'</b><span>'+preview(there)+'</span></button></article>';
-      }).join('')+'<footer>按住 ⌘ 点标记的文字，跳到对应段落</footer>';
+        return '<article data-pair="'+i+'"><div><small>'+(clip?'摘录出处':'关联 '+(i+1))+'</small>'+
+          (clip?'':'<button type="button" data-ev-unlink>解除关联</button>')+'</div>'+
+          '<button type="button" data-ev-jump '+(found?'':'disabled')+'><b>'+esc(docName(there))+(found?'　↗':' · 原文已改动')+'</b><span>'+preview(there)+'</span></button></article>';
+      }).join('')+'<footer>选择要查看的段落</footer>';
     $('#deep').append(box);
     box.style.left=Math.max(8,Math.min(innerWidth-box.offsetWidth-8,rect.right-box.offsetWidth-8))+'px';
     box.style.top=Math.max(8,Math.min(innerHeight-box.offsetHeight-8,rect.bottom+4))+'px';
@@ -644,11 +706,12 @@
       if(unlink&&!confirm('解除这两段文字的关联？两边正文都会保留。'))return;
       closePanel();
       run(async(db,p)=>{
-        if(!db.links.some(x=>x.id===hit.id))throw Error('关联已变化，请重新查看。');
+        const latest=resolveHit(db,hit);
+        if(!latest)throw Error('关联已变化，请重新查看。');
         if(unlink){
           await save({...db,links:db.links.filter(x=>x.id!==hit.id)},p);
           notify('已解除关联。');
-        }else jumpLink(hit,true);
+        }else jumpLink(latest);
       });
     };
   }
@@ -692,6 +755,9 @@
     for(const page of deepPages())detach(page);
     cancelPick();closePanel();hide();mark('ev-linked',[]);mark('ev-source',[]);
   }
+  function reflow(){
+    cancelVisit();closePanel();hide();refreshMarks();
+  }
   function beginPick(db,p,page,clip,action){
     const insert=action==='story';
     if(insert){
@@ -732,7 +798,7 @@
     const matches=(x,y)=>same(x,a,left)&&same(y,b,right);
     if(db.links.some(l=>matches(l.a,l.b)||matches(l.b,l.a))){notify('这两段已经关联过了。');return}
     await save({...db,links:[{id:uid(),a:endpoint(a),b:endpoint(b)},...db.links]},p);
-    notify('已关联到「'+docName(b)+'」。按住 ⌘ 点标记文字可跳转。',2300);
+    notify('已关联到「'+docName(b)+'」。单击标注可跳转。',2300);
   }
 
   document.addEventListener('pointerdown',e=>{
@@ -933,5 +999,5 @@
     });
     modal.classList.add('ev-board');return box;
   }
-  window.deskEvidence=Object.freeze({attach,detach,changed,capture,storePositions,closeDeep,questions:async p=>(await read(p)).questions.map(q=>q.title)});
+  window.deskEvidence=Object.freeze({attach,detach,changed,capture,storePositions,closeDeep,reflow,questions:async p=>(await read(p)).questions.map(q=>q.title)});
 })();

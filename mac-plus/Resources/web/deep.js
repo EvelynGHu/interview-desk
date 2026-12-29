@@ -139,13 +139,23 @@
     if(top===undefined)scroll.scrollTop=0;
     else scroll.scrollTop+=top-scroll.getBoundingClientRect().top-by;
   }
+  let locatorTimer;
   function jump(pane,item){
     const from=point(pane.page,item.start),to=point(pane.page,item.end-1);
     if(!from||!to)return;
     const range=document.createRange();
     range.setStart(...from);range.setEnd(to[0],to[1]+1);
-    pane.scroll.scrollTop+=(lineTop(...from)??0)-pane.scroll.getBoundingClientRect().top-18;
-    if(window.CSS?.highlights&&window.Highlight)CSS.highlights.set('lib-locator',new Highlight(range));
+    const top=lineTop(...from);
+    if(top!==undefined)pane.scroll.scrollTop+=top-pane.scroll.getBoundingClientRect().top-Math.min(80,pane.scroll.clientHeight*.18);
+    if(window.CSS?.highlights&&window.Highlight){
+      const locator=new Highlight(range);
+      if('priority' in locator)locator.priority=1;
+      CSS.highlights.set('lib-locator',locator);
+      clearTimeout(locatorTimer);
+      locatorTimer=setTimeout(()=>{
+        if(CSS.highlights.get('lib-locator')===locator)CSS.highlights.delete('lib-locator');
+      },3200);
+    }
     else tools?.highlight(pane,range);
     remember();
   }
@@ -285,6 +295,10 @@
     box.classList.toggle('deep-one',panes.length===1);
     colour();size();
     for(const pane of panes)if(pane.fresh){editor.attach(pane.page);pane.fresh=false}
+    // Moving a pane collapses its old DOM ranges, including the marks in
+    // neighbouring documents when a column was closed. Rebind before scrolling.
+    window.CSS?.highlights?.delete('lib-locator');
+    window.deskEvidence?.reflow();
     panes.forEach(settle);
     tools?.changed(true);
   }
@@ -603,6 +617,7 @@
       section.addEventListener(type,e=>fx.touch(paneAt(e.target),e),{passive:true,capture:true});
   }
   function close(){
+    clearTimeout(locatorTimer);
     window.deskEvidence?.closeDeep();
     tools?.dispose();tools=null;
     clearTimeout(timer);clearInterval(watching);fx.stop();

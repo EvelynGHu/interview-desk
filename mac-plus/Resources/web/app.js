@@ -1345,7 +1345,7 @@ const library=(()=>{
       pos=end;
     }
   }
-  // Count with the same rule that paints the yellow marks: what is marked is
+  // Count with the same rule that paints the search results: what is marked is
   // what gets replaced. Offsets refer to the live text in the editor.
   function scan(){
     const q=query.trim().toLowerCase();
@@ -1379,11 +1379,14 @@ const library=(()=>{
   function openFinder(){
     const box=$('#lib-find');
     if(!box?.hidden)return;
+    panel().classList.add('finding');
     box.hidden=false;scan();
   }
   function closeFinder(){
     const box=$('#lib-find');
-    if(box&&!box.hidden){box.hidden=true;clearLocator()}
+    if(box&&!box.hidden){
+      box.hidden=true;found=-1;panel().classList.remove('finding');clearLocator();
+    }
   }
   function find(){
     const input=$('#lib-search');

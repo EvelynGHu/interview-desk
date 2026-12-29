@@ -215,7 +215,7 @@ dialog{scrollbar-gutter:stable}
 #lib-tree>button[aria-expanded=true],#lib-tree button[aria-pressed=true]{font-weight:630;color:var(--pine);background:var(--mint)}
 #lib-tree [data-do=lib-name][aria-pressed]{padding-left:11px}
 #lib-tree [data-do=lib-leaf]{font-size:12px}
-#lib-tree mark{background:#fae7b7;color:inherit}
+#lib-tree mark{background:#4799f635;color:inherit}
 .lib-meta span em{font:inherit;color:var(--accent);padding-right:5px}
 .lib-controls>div:first-child{min-width:0}
 .lib-controls h2{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -238,7 +238,10 @@ dialog{scrollbar-gutter:stable}
 .lib-meta button:hover strong{text-decoration:underline;text-underline-offset:4px}
 .lib-meta small{text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
 .lib-meta span{display:flex;align-items:center;gap:5px;margin-left:auto;color:var(--muted);font-size:12px;white-space:nowrap}
-#lib-pages mark{background:#fae7b7;color:inherit}
+#lib-pages mark{background:#4799f635;color:inherit}
+#library:not(.finding) :is(#lib-tree,#lib-pages) mark{background:transparent}
+/* Search wrappers must not turn a real highlighter stroke into an underline. */
+#lib-pages mark .fmt-highlight{background:#ffeb89;box-shadow:none}
 @media(max-width:1170px){#top{gap:13px;padding-inline:17px}#top .tools{gap:4px}#top .tools button:not(.icon){padding-inline:9px}}
 @media(max-width:960px){#top .tools button:is([data-do=brief],[data-do=inbox]) svg{display:none}#top .tools button:not(.icon){padding-inline:7px}}
 @media(max-width:760px){
@@ -416,7 +419,8 @@ dialog.category-menu::backdrop{background:transparent}
 #lib-hits button{height:30px;color:var(--pine)}
 #lib-hits .btn{padding-inline:7px}
 #lib-hits [data-do=lib-hit-prev] svg{transform:rotate(180deg)}
-:is(#lib-pages,#deep) ::highlight(lib-locator){background-color:rgb(246 190 53 / 36%);text-decoration:underline}
+#lib-pages ::highlight(lib-locator){background-color:#4799f658}
+#deep .lib-body::highlight(lib-locator),#deep .lib-body *::highlight(lib-locator){background-color:#40b7a66b}
 @container (max-width:660px){
   .lib-controls .search{width:clamp(164px,29cqw,185px)}
   .lib-controls>div:first-child{min-width:98px}

@@ -26,7 +26,7 @@
         '<small role="status">离线播放，退出深度时停止</small></div>');
     const find=q('#dt-find'),input=find.querySelector('input'),scope=find.querySelector('select'),count=q('.dt-result');
     const sound=q('#dt-sound'),volume=sound.querySelector('input'),status=sound.querySelector('small');
-    let previous,scopePane,sets=[],total=0,selected=-1,timer,composing=false,activeRange;
+    let previous,scopePane,sets=[],total=0,selected=-1,timer,composing=false,activeRange,frameId;
     const current=()=>panes().find(p=>p.el.classList.contains('on')&&!p.el.closest('.shut'))||panes().find(p=>!p.el.closest('.shut'))||panes()[0];
     // A range is retained only until the next focus in a document. In particular
     // jumping to a result in a different document leaves the writing caret alone.
@@ -40,8 +40,9 @@
     overlay.className='dt-fallback';section.append(overlay);
     function updateFallback(){
       overlay.replaceChildren();
-      if(!activeRange)return;
+      if(!activeRange||!activeRange.pane.page.isConnected)return;
       const {range,pane}=activeRange,frame=section.getBoundingClientRect(),clip=pane.scroll.getBoundingClientRect();
+      overlay.classList.toggle('is-dim',!!pane.page.closest('.dim'));
       for(const box of range.getClientRects()){
         const left=Math.max(box.left,clip.left),right=Math.min(box.right,clip.right);
         const top=Math.max(box.top,clip.top),bottom=Math.min(box.bottom,clip.bottom);
@@ -52,9 +53,13 @@
       }
     }
     const fallback=!(window.CSS?.highlights&&window.Highlight);
-    if(fallback){on(section,'scroll',updateFallback,true);on(window,'resize',updateFallback)}
+    function scheduleFallback(){
+      if(!activeRange||frameId)return;
+      frameId=requestAnimationFrame(()=>{frameId=0;updateFallback()});
+    }
+    if(fallback){on(section,'scroll',scheduleFallback,true);on(window,'resize',scheduleFallback)}
     function clear(){
-      if(fallback){activeRange=null;updateFallback()}
+      if(fallback){cancelAnimationFrame(frameId);frameId=0;activeRange=null;updateFallback()}
       else CSS.highlights.delete('deep-match');
     }
     function choices(){
@@ -66,7 +71,30 @@
     }
     function highlight(pane,range){
       if(fallback){activeRange={range,pane};updateFallback()}
-      else CSS.highlights.set('deep-match',new Highlight(range));
+      else{
+        const hit=new Highlight(range);
+        if('priority' in hit)hit.priority=1;
+        CSS.highlights.set('deep-match',hit);
+      }
+    }
+    // A result may cross style or comment boundaries. From its first text
+    // node walk only the query length, not the whole transcript a second time.
+    function resultRange(page,start,length){
+      const from=point(page,start);
+      if(!from)return;
+      let [node,end]=from;
+      end+=length;
+      if(end>node.length){
+        const walk=document.createTreeWalker(page,NodeFilter.SHOW_TEXT);
+        walk.currentNode=node;
+        while(end>node.length){
+          end-=node.length;node=walk.nextNode();
+          if(!node)return;
+        }
+      }
+      const range=document.createRange();
+      range.setStart(...from);range.setEnd(node,end);
+      return range;
     }
     function show(index){
       clear();
@@ -76,17 +104,16 @@
       const {pane,hits,base}=sets.find(x=>selected<x.base+x.hits.length),start=hits[selected-base];
       count.textContent=(selected+1)+' / '+total+'　'+pane.row.label;
       count.title=count.textContent;
-      const from=point(pane.page,start),to=point(pane.page,start+input.value.length-1);
-      if(!from||!to)return;
-      const range=document.createRange();
-      range.setStart(...from);range.setEnd(to[0],to[1]+1);
+      const range=resultRange(pane.page,start,input.value.length);
+      if(!range)return;
       unfold(pane);
       const clip=pane.scroll.getBoundingClientRect(),box=range.getBoundingClientRect();
       if(box.top<clip.top+5||box.bottom>clip.bottom-6)pane.scroll.scrollTop+=box.top-clip.top-clip.height*.3;
       highlight(pane,range);
     }
-    function scan(navigate=true,reverse=false){
+    function scan(navigate=true,reverse=false,origin=null){
       clearTimeout(timer);timer=0;
+      if(find.hidden||composing)return;
       sets=[];total=0;selected=-1;
       const query=input.value;
       // Only literal text. RegExp unicode folding preserves source offsets.
@@ -100,8 +127,20 @@
           total+=hits.length;
         }
       }
-      if(!total||navigate)show(reverse?total-1:0);
-      else{count.textContent='共 '+total+' 处';count.title='';by('next').disabled=by('prev').disabled=false}
+      if(!total||navigate){
+        // ⌘F on a selection should stay on that occurrence even when the
+        // same sentence appears much earlier in a different pane.
+        const set=origin&&sets.find(x=>x.pane.page===origin.page);
+        let index=reverse?total-1:0;
+        if(set&&origin.page.contains(origin.range.startContainer)){
+          const before=document.createRange();
+          before.setStart(origin.page,0);before.setEnd(origin.range.startContainer,origin.range.startOffset);
+          const i=set.hits.indexOf(before.toString().length);
+          if(i>=0)index=set.base+i;
+        }
+        show(index);
+      }
+      else{clear();count.textContent='共 '+total+' 处';count.title='';by('next').disabled=by('prev').disabled=false}
     }
     function changed(layout=false){
       if(find.hidden){if(activeRange)clear();return}
@@ -113,6 +152,7 @@
       timer=setTimeout(()=>scan(false),160);
     }
     function step(back){
+      if(composing)return;
       if(timer){scan(true,back);return}
       if(total)show(selected<0?(back?total-1:0):selected+(back?-1:1));
     }
@@ -130,6 +170,9 @@
       }else by('find').focus({preventScroll:true});
     }
     function openFind(){
+      if(!find.hidden&&find.contains(document.activeElement)){
+        input.focus({preventScroll:true});input.select();return;
+      }
       preserve();hideSound();window.CSS?.highlights?.delete('lib-locator');
       find.hidden=false;by('find').setAttribute('aria-expanded','true');
       if(scopePane)scopePane=current();
@@ -137,17 +180,29 @@
       const phrase=previous?.range?.toString()||'';
       if(phrase&&phrase.length<=160&&!/[\r\n]/.test(phrase))input.value=phrase;
       input.focus({preventScroll:true});input.select();
-      scan(!!phrase&&input.value===phrase);
+      scan(!!phrase&&input.value===phrase,false,previous);
     }
     function lookup(){
-      if(composing)return;
+      if(composing||find.hidden)return;
       clearTimeout(timer);clear();
       if(!input.value)scan();
       else{by('next').disabled=by('prev').disabled=false;count.textContent='查找中…';count.title='';timer=setTimeout(scan,90)}
     }
     for(const el of [by('find'),by('sound')])on(el,'mousedown',e=>e.preventDefault());
-    on(section,'focusin',e=>{if(!find.hidden&&e.target.closest('.lib-body')){previous=null;choices()}});
-    on(input,'compositionstart',()=>{composing=true;clearTimeout(timer);timer=0});
+    on(section,'focusin',e=>{
+      if(find.hidden||!e.target.closest('.lib-body'))return;
+      previous=null;choices();
+      // A debounced lookup must not unexpectedly scroll the writer away
+      // from a caret they have just placed.
+      if(timer){
+        clearTimeout(timer);
+        timer=setTimeout(()=>scan(false),160);
+      }
+    });
+    on(input,'compositionstart',()=>{
+      composing=true;clearTimeout(timer);timer=0;clear();
+      count.textContent='';count.title='';by('next').disabled=by('prev').disabled=true;
+    });
     on(input,'compositionend',()=>{composing=false;lookup()});
     on(input,'input',e=>{if(!e.isComposing)lookup()});
     on(scope,'change',()=>{
@@ -206,7 +261,7 @@
           sound.hidden=false;by('sound').setAttribute('aria-expanded','true');
           if(!e.detail)sound.querySelector('[aria-pressed=true]').focus();
           break;
-        case 'prev':case 'next':step(el.dataset.dt==='prev');input.focus();break;
+        case 'prev':case 'next':step(el.dataset.dt==='prev');input.focus({preventScroll:true});break;
         case 'done':closeFind();break;
         case 'hide':hideSound(true);break;
         case 'play':if(engine)stop();else start();break;
