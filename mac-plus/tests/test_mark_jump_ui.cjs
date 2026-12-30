@@ -119,15 +119,22 @@ offline('图书馆夜班（模拟）',{viewport:{width:1460,height:880}},async (
   await noJump('selecting linked text');
   assert.equal(await tray.isVisible(),false);
   assert.equal(await page.evaluate(()=>getSelection().toString()),a);
+  assert.equal(await talk.locator('.deep-count strong').textContent(),'已选 '+[...a].length+' 字');
   await click(talk,'一楼');await tray.waitFor();await noJump('click inside a prior selection opens the action tray only');
   await page.keyboard.press('Escape');await tray.waitFor({state:'hidden'});
   await page.keyboard.press('ArrowRight');
   const preview=plan.locator('[data-ev-preview]');
   await preview.click();await click(plan,'谁来');await noJump('preview has no interactive marks');
   await preview.click();
+  await page.setViewportSize({width:930,height:660});
+  await paper(plan).click();await page.keyboard.press('Meta+a');
+  await plan.locator('.deep-count.has-selection strong').waitFor();
+  assert.ok(await plan.locator('.deep-head').evaluate(n=>n.scrollWidth<=n.clientWidth));
+  await page.keyboard.press('ArrowRight');await page.setViewportSize({width:1460,height:880});
   // Searching and dismissing never alters persistent style runs or the evidence under them.
   await el('[data-dt=find]').click();
-  await el('#dt-find input').fill('一楼');
+  await el('#dt-find select').selectOption('all');
+  await el('#dt-find input[type=search]').fill('一楼');
   await page.waitForFunction(()=>[...CSS.highlights.get('deep-match')||[]].some(r=>r.toString()==='一楼'));
   await page.keyboard.press('Escape');
   await el('#dt-find').waitFor({state:'hidden'});

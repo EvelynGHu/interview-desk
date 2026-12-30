@@ -7,7 +7,7 @@
 - **Windows** 参照[桌面浏览器版手册](desktop/README.md)，检查 Python 3.10 或更新版本，双击 `Start-Interview-Desk.cmd`。无需 Swift 或额外的 Python 包。
 - **Linux** 参照同一手册，运行 `sh start-desktop.sh`。
 - **手机** 可在电脑顶栏「设备同步」选择[同一 Wi-Fi 扫码或我的网盘](connect/README.md)。Mac 原生版还可用「手机访问」[配对私人服务器](mobile/README.md)。已有配对和配置请保留。用户只要求安装时不要开启局域网访问、设置网盘或部署服务器。
-- **Mac 增强版 1.46.4** 支持多栏对照、跨文档关联、摘录与出处、采访复盘、说话人分色、录音转写、纯手动模式和按任务选模型。需要 macOS 13 或更新版本、Python 3.10 或以上及 Swift 编译工具。请在仓库根目录运行 `bash mac-plus/安装采访台增强版.command`，详见[增强版安装与使用说明](mac-plus/README.md)。增强版的应用、工作目录和配置均独立。首次安装后不会导入原有选题。已有增强版时请保留原应用及数据，安装程序不会覆盖它们。
+- **Mac 增强版 1.47.0** 支持多栏对照、跨栏查找替换、选区字数统计、跨文档关联、摘录与出处、采访复盘、说话人分色、录音转写、纯手动模式和按任务选模型。需要 macOS 13 或更新版本、Python 3.10 或以上及 Swift 编译工具。请在仓库根目录运行 `bash mac-plus/安装采访台增强版.command`，详见[增强版安装与使用说明](mac-plus/README.md)。增强版的应用、工作目录和配置均独立。首次安装后不会导入原有选题。已有增强版时请保留原应用及数据，安装程序不会覆盖它们。
 - **Mac 社区版** 可用本机浏览器版，或按下文安装社区版原生应用和 Skill。`bash install.sh --update` 只更新社区版。
 
 Mac 增强版可在「工作模式」里选择 Claude Code 或 Codex 进行网页检索、深度研究和截图分析。使用 Claude Code 需在本机安装并登录，联网检索还需支持 WebSearch。Google 文档连接依赖 Codex。

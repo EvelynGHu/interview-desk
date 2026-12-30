@@ -56,9 +56,40 @@ body:has(#deep) #top{display:none}
 #deep .lib-body[aria-readonly=true]{cursor:auto}
 :root[data-typography=serif] #deep .lib-body{font-family:var(--look-serif);font-weight:500}
 #deep .paper-empty::before,#deep [aria-readonly=true]:empty::before{content:attr(data-placeholder);position:absolute;inset:8px 0 auto;color:var(--muted);font-size:14px;pointer-events:none;user-select:none;-webkit-user-select:none}
-@container (max-width:300px){.deep-count{display:none}}
+.deep-head .deep-count.has-selection{opacity:1}
+.deep-count strong{font-weight:650}
+.deep-count.has-selection span{opacity:.8}
+@container (max-width:350px){.deep-count.has-selection span{display:none}}
+@container (min-width:270px) and (max-width:380px){
+  #deep .deep-head:has([data-ev-preview]) .deep-count.has-selection{display:inline}
+  .deep-head:has([data-ev-preview]) .deep-count.has-selection span{display:none}
+}
+@container (max-width:300px){.deep-count:not(.has-selection){display:none}}
+@container (max-width:165px){.deep-count{display:none}}
 @container (max-width:170px){.deep-head{padding-left:9px}.deep-outline,.deep-name svg{display:none}}
 @container (max-width:110px){.deep-head [data-do=deep-drop]{display:none}}
+
+/* Stacked pages keep the full height for reading. Reveal the header over
+   the text without reflowing it, and keep the divider's drag area clear. */
+@media (hover:hover){
+  .deep-stack:not(.shut)>.deep-pane:not(.shut)>.deep-head{
+    position:absolute;inset:0 0 auto;z-index:8;
+    box-shadow:0 2px 5px #10202815;-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);
+    transition:opacity .12s,color .2s,background-color .2s}
+  .deep-stack:not(.shut)>.deep-pane:not(.shut)>.deep-head:not(:hover,:focus-within){
+    height:14px;opacity:0}
+  .deep-stack:not(.shut)>.deep-pane:not(.shut)>.deep-head:not(:hover,:focus-within)>*{pointer-events:none}
+  .deep-stack:not(.shut)>.deep-pane:not(.shut)::before{
+    content:"";position:absolute;top:6px;left:calc(50% - 14px);width:28px;height:3px;
+    border-radius:2px;z-index:5;pointer-events:none;background:var(--soft);opacity:.44}
+  .deep-stack:not(.shut)>.deep-pane[data-selection]:not(.shut,.deep-target)::after{
+    content:attr(data-selection);position:absolute;right:6px;top:2px;z-index:5;pointer-events:none;
+    padding:0 5px;border-radius:5px;background:var(--solid);color:var(--text);
+    font:600 11px/16px -apple-system,BlinkMacSystemFont,sans-serif;font-variant-numeric:tabular-nums}
+  .deep-stack>.deep-pane:has(>.deep-head:is(:hover,:focus-within))::before,
+  .deep-stack>.deep-pane[data-selection]:not(.deep-target):has(>.deep-head:is(:hover,:focus-within))::after{visibility:hidden}
+}
+@media (prefers-reduced-motion:reduce){#deep .deep-stack .deep-head{transition:none}}
 
 /* Comments open below the marked words, so a narrow pane keeps its full width for text. */
 #deep .paper-margin{position:absolute;top:0;right:0;width:min(260px,96%);min-height:0!important;pointer-events:none;z-index:4}

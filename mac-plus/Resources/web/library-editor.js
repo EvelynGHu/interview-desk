@@ -116,7 +116,8 @@
   }
   function snapshot(s){
     s.refs=window.deskEvidence?.capture(s.page,s.body,s.refs);
-    return {body:s.body,runs:s.runs,comments:s.comments,sel:s.sel,typing:s.typing,refs:s.refs};
+    return {body:s.body,runs:s.runs,comments:s.comments,sel:s.sel,typing:s.typing,refs:s.refs,
+      revision:s.revision,source:s.source?.body===s.body?s.source:null};
   }
   function restore(s,previous){
     // A link may have been created after the edit being undone. Its ID
@@ -140,7 +141,7 @@
   function checkpoint(s){
     // Bound history for long transcripts, while keeping individual changes undoable after save.
     if(s.undo.length>=Math.min(80,Math.max(8,Math.floor(4000000/Math.max(1,s.body.length)))))s.undo.shift();
-    s.undo.push(snapshot(s));s.redo.length=0;
+    s.undo.push(snapshot(s));s.revision=Symbol();s.redo.length=0;
   }
   // Runs are normalized and ordered. Long selections and frequent caret
   // updates should not allocate pieces for every styled paragraph.
@@ -816,10 +817,19 @@
       const page=pages.querySelector('article[data-row="'+i+'"] .lib-body');
       return page?state(page):null;
     }
-    function replaceText(i,ranges,value){
+    function editable(i){
       const s=stateAt(i);
       if(noteTarget)throw Error('请先保存或取消批注。');
       if(!s||s.composing)throw Error('请先完成正在输入的文字。');
+      if(isFixed(s.page))throw Error('这一栏是只读的。');
+      return s;
+    }
+    function replaceText(i,ranges,value){
+      const s=editable(i);
+      return applyReplacement(s,ranges,value);
+    }
+    function applyReplacement(s,ranges,value,origins){
+      if(origins)s.source={body:s.body,origins};
       checkpoint(s);
       const mark=s.undo.at(-1);
       for(const [a,b] of [...ranges].reverse()){
@@ -833,6 +843,7 @@
       }
       s.typing=null;
       s.sel=[ranges[0][0]+value.length,ranges[0][0]+value.length];
+      if(origins)s.source={body:s.body,origins};
       changed(s);
       return mark;
     }
@@ -841,6 +852,28 @@
       if(!s||s.composing||noteTarget||s.undo.at(-1)!==mark)return false;
       s.redo.push(snapshot(s));restore(s,s.undo.pop());
       changed(s);
+      return true;
+    }
+    // Revision IDs survive a pane's own undo/redo without retaining its text.
+    // Check the entire group before changing any pane.
+    function replaceBatch(edits,value){
+      const rows=edits.map(([i])=>i),targets=rows.map(editable);
+      const revisions=targets.map((s,k)=>{
+        const before=s.revision;
+        applyReplacement(s,edits[k][1],value,s.source?.body===s.body?s.source.origins:edits[k][2]);
+        return {before,after:s.revision};
+      });
+      return {rows,revisions};
+    }
+    function revertBatch({rows,revisions}){
+      const pending=[];
+      for(const [k,i] of rows.entries()){
+        const s=editable(i),{before,after}=revisions[k],head=s.undo.at(-1);
+        if(s.revision===before)continue; // Already undone from this pane.
+        if(!head||s.revision!==after||head.revision!==before)return false;
+        pending.push([i,head]);
+      }
+      for(const [i,mark] of pending)revert(i,mark);
       return true;
     }
     function onPage(type,fn){
@@ -1046,7 +1079,7 @@
     tools.hidden=!fixedTools;
     indicate();controls();
     return {dirty,flush,attach:prepare,detach,startHeading,showComment:margin?.activate,
-      text:i=>stateAt(i)?.body??'',replaceText,revert,tidy:i=>tidy(stateAt(i)),
+      text:i=>stateAt(i)?.body??'',replaceText,revert,replaceBatch,revertBatch,tidy:i=>tidy(stateAt(i)),
       dispose(){clearTimeout(timer);clearTimeout(reveal);events.abort();margin?.dispose()}};
   }
   window.deskPaper=Object.freeze({toolbar,mount,readOnly});

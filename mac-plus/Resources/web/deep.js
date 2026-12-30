@@ -40,6 +40,15 @@
       body:(p.drafts[tab]||'').replace(/\r\n?/g,'\n'),runs:window.deskDraftRuns(p.drafts,tab),
       comments:window.deskDraftComments(p.drafts,tab),stored:fields(p.drafts,tab)};
   }
+  // Find/replace never adds or removes line breaks. Keep per-line attribution
+  // even if an assistant's passage is renamed or shares text with another line.
+  function replacementOrigins(row,body){
+    const {tab,stored}=row;
+    if(!stored||!['interview','private','research'].includes(tab))return;
+    const [prior,,tags]=stored;
+    if(tags&&!/[au]/.test(tags))return;
+    return window.deskDraftPatch({[tab]:prior,['origins_'+tab]:tags},tab,body,[],[]).origins;
+  }
   async function save(row,snapshot){
     await window.deskSticky?.flush();
     if(topicDocs[row.tab]){if(await saveTopic(row,snapshot))updated=true;return}
@@ -50,9 +59,13 @@
     // must not credit lines from the assistant to the reporter.
     const empty=!snapshot.body.trim(),before=!stored[tab]&&row.emptied,expectedFormats=stored['formats_'+tab]||'';
     if(empty&&!stored[tab])return;
+    // Project formatting and comments against the preserved sources, while
+    // still checking the real stored revision above and expected formats below.
+    const source=snapshot.source;
+    const basis=source?{[tab]:source.body,['origins_'+tab]:source.origins}:before||stored;
     const change=empty?{body:'',clear:true,formats:'',expectedFormats}:
-      window.deskDraftPatch(before||stored,tab,snapshot.body,snapshot.runs,snapshot.comments);
-    if(before&&!empty){delete change.formatOnly;change.expectedFormats=expectedFormats}
+      window.deskDraftPatch(basis,tab,snapshot.body,snapshot.runs,snapshot.comments);
+    if((before||source)&&!empty){delete change.formatOnly;change.expectedFormats=expectedFormats}
     if(change.formatOnly&&change.formats===change.expectedFormats)return;
     const result=await write({op:'write',id,tab,...change}),saved=personOf(id,result)?.drafts;
     if(data!==base||result.project!==base.project||!saved||(saved[tab]||'')!==change.body)
@@ -72,7 +85,7 @@
     el.setAttribute('aria-label',row.label);
     el.innerHTML=`<div class="deep-head">
         <button type="button" class="deep-name" data-do="deep-swap"><span>${esc(row.label)}</span>${ic('down',13)}</button>
-        <div class="fill"></div>${row.locked?'<small>已归档</small>':''}<small class="deep-count"></small>
+        <div class="fill"></div>${row.locked?'<small>已归档</small>':''}<small class="deep-count"><strong></strong><span></span></small>
         <span class="deep-outline" title="跳到小标题">${ic('outline',15)}<select aria-label="跳到${esc(row.label)}的小标题"></select></span>
         ${b('deep-drop','','close','icon','关掉这一栏')}
       </div>
@@ -83,10 +96,32 @@
     describe(pane,row.body,row.runs);
     return pane;
   }
+  // Use the same non-whitespace Unicode character count for both numbers.
+  const lengthOf=text=>[...text.replace(/\s/g,'')].length;
+  function showCount(pane,selected=null){
+    const label=pane.el.querySelector('.deep-count'),total=pane.total;
+    pane.selected=selected;
+    label.classList.toggle('has-selection',selected!==null);
+    label.firstElementChild.textContent=selected===null?'':'已选 '+selected.toLocaleString('zh-CN')+' 字';
+    label.lastElementChild.textContent=selected===null?(total?total+' 字':''):' / 共 '+(total||'0')+' 字';
+    label.title=label.textContent;
+    if(selected===null)delete pane.el.dataset.selection;
+    else pane.el.dataset.selection=label.firstElementChild.textContent;
+  }
+  function countSelection(){
+    const selection=getSelection();
+    const range=selection?.rangeCount&&!selection.isCollapsed&&!document.activeElement?.matches('input,textarea,select')
+      ?selection.getRangeAt(0):null;
+    for(const pane of panes){
+      const count=range&&pane.page.contains(range.commonAncestorContainer)?lengthOf(range.toString()):null;
+      if(count!==pane.selected)showCount(pane,count);
+    }
+  }
   // The length and the outline in a pane's title bar.
   function describe(pane,body,runs){
-    const items=headingsOf(body,runs),key=JSON.stringify(items),count=[...body.replace(/\s/g,'')].length;
-    pane.el.querySelector('.deep-count').textContent=count?count.toLocaleString('zh-CN')+' 字':'';
+    const items=headingsOf(body,runs),key=JSON.stringify(items),count=lengthOf(body);
+    pane.total=count?count.toLocaleString('zh-CN'):'';
+    showCount(pane);
     if(pane.outline===key)return;
     pane.outline=key;
     const menu=pane.el.querySelector('.deep-outline');
@@ -281,7 +316,7 @@
     const parts=[];
     for(let i=0;i<c;i++){
       const col=document.createElement('div');
-      col.className='deep-col';
+      col.className=!i&&r>1?'deep-col deep-stack':'deep-col';
       for(const [k,pane] of (i?[panes[r+i-1]]:panes.slice(0,r)).entries()){
         if(k)col.append(split('y',k-1));
         pane.el.style.flex='';
@@ -551,7 +586,7 @@
     cols=sizesFrom(saved?.cols,c);rows=sizesFrom(saved?.rows,r);
     behind();draw();
     try{place(list)}catch(error){close();throw error}
-    tools=window.deskDeepTools?.mount({section,panes:()=>panes,point,unfold});
+    tools=window.deskDeepTools?.mount({section,panes:()=>panes,point,unfold,editor,replacementOrigins});
     fx.start({panes:()=>panes,look:()=>look,spot,stage,root,idle,busy:()=>modal.open||document.hidden});
     watching=setInterval(fx.watch,Math.min(4000,idle()/4));
     setTimeout(fx.watch,60);
@@ -560,6 +595,8 @@
   }
   function listen(section){
     const box=stage(),paneAt=el=>panes.find(p=>p.el===el?.closest('.deep-pane'));
+    document.addEventListener('selectionchange',countSelection);
+    section.addEventListener('focusin',countSelection);
     // A folded pane is one big button: any click on it opens it again.
     box.addEventListener('click',e=>{
       const col=e.target.closest('.deep-col.shut'),pane=e.target.closest('.deep-pane.shut');
@@ -617,6 +654,7 @@
       section.addEventListener(type,e=>fx.touch(paneAt(e.target),e),{passive:true,capture:true});
   }
   function close(){
+    document.removeEventListener('selectionchange',countSelection);
     clearTimeout(locatorTimer);
     window.deskEvidence?.closeDeep();
     tools?.dispose();tools=null;

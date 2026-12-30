@@ -2,15 +2,20 @@
 #deep .deep-bar [data-dt][aria-expanded=true],#dt-sound [aria-pressed=true]{color:var(--pine);background:var(--mint);box-shadow:inset 0 0 0 1px var(--line)}
 #deep [data-dt=sound]{position:relative}
 #deep [data-dt=sound].dt-live::after{content:"";position:absolute;right:1px;bottom:3px;width:6px;height:6px;border-radius:50%;background:var(--pine);box-shadow:0 0 0 1.5px var(--side)}
-#dt-find{display:flex;align-items:center;justify-content:center;gap:6px;flex:none;padding:6px 14px;background:var(--side);border-bottom:1px solid var(--line)}
+#dt-find{display:grid;grid-template-columns:minmax(145px,366px) minmax(136px,220px) minmax(90px,260px) repeat(3,30px);align-items:center;justify-content:center;gap:6px;flex:none;padding:7px 14px;background:var(--side);border-bottom:1px solid var(--line)}
 #dt-find input,#dt-find select{height:32px;background:var(--paper);border:1px solid var(--line);font-size:13px;padding:4px 9px}
 #dt-find input:focus,#dt-find select:focus{border-color:var(--pine)}
-#dt-find label{position:relative;width:min(30vw,366px)}
+#dt-find label{position:relative;min-width:0}
 #dt-find label svg{position:absolute;top:8px;left:10px;color:var(--muted)}
 #dt-find input{padding-inline-start:31px}
-#dt-find select{width:min(17vw,196px);cursor:pointer}
+#dt-find select{cursor:pointer;text-overflow:ellipsis}
+#dt-find .dt-actions{grid-column:2/-1;display:flex;gap:6px;align-items:center;min-width:0}
+#dt-find .btn{height:30px;color:var(--pine);padding-inline:11px}
+#dt-find [data-dt=one],#dt-find [data-dt=all]{background:var(--paper);border:1px solid var(--line)}
+#dt-find .btn:hover:not(:disabled){background:var(--mint);border-color:var(--pine)}
+#dt-find .dt-last{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-left:4px}
 #dt-find [data-dt=prev] svg{transform:rotate(180deg)}
-#dt-find .dt-result{min-width:0;width:22vw;font-size:13px;color:var(--pine);font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-left:7px}
+#dt-find .dt-result{min-width:0;font-size:13px;color:var(--pine);font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-left:7px}
 #dt-find .icon,#dt-sound .icon{color:var(--pine);width:30px;height:30px}
 /* A search is temporary. Leave text colour, underline and other authored styles alone. */
 #deep .lib-body::highlight(deep-match),#deep .lib-body *::highlight(deep-match){background-color:#4799f658}
@@ -26,7 +31,7 @@
 #dt-sound output{font-size:12px;width:3em;flex:none;text-align:right;font-variant-numeric:tabular-nums}
 #dt-sound input{flex:1;accent-color:var(--pine);padding:0;border:0;margin:0;background:none;cursor:pointer}
 #dt-sound h3{font-size:14px;color:var(--ink)}
-#dt-find:not([hidden])+#dt-sound{top:96px}
+#dt-find:not([hidden])+#dt-sound{top:138px}
 #deep #lib-tools{overflow-x:auto;scrollbar-width:none;container:dt-head / inline-size}
 #deep #lib-tools::-webkit-scrollbar{display:none}
 @media(max-width:1320px){
